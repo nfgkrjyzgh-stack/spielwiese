@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Klanglabor – Klänge für unten</title>
+<style>
+  body { margin: 0; min-height: 100vh; background: radial-gradient(circle at 50% 30%, #2b2a3a, #0e0d14); color: #e8e4dc;
+         font: 16px/1.5 -apple-system, sans-serif; display: flex; justify-content: center; }
+  main { max-width: 760px; padding: 40px 24px; }
+  h1 { font-weight: 600; letter-spacing: .02em; margin: 0 0 4px; }
+  p.unter { color: #a9a3b8; margin: 0 0 28px; }
+  .knopf { display: flex; gap: 16px; align-items: flex-start; width: 100%; text-align: left; margin: 0 0 12px; padding: 14px 18px;
+           background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); border-radius: 10px; color: inherit;
+           font: inherit; cursor: pointer; transition: background .2s, border-color .2s; }
+  .knopf:hover { background: rgba(255,255,255,.09); }
+  .knopf.an { border-color: #e0a85c; background: rgba(224,168,92,.14); }
+  .nr { font-size: 22px; font-weight: 700; color: #e0a85c; min-width: 28px; }
+  .knopf b { display: block; }
+  .knopf span.txt { color: #b9b3c6; font-size: 14px; }
+  .leiste { display: flex; gap: 12px; margin: 8px 0 24px; }
+  .leiste button { padding: 10px 18px; border-radius: 8px; border: 0; font: inherit; cursor: pointer; }
+  #alle { background: #e0a85c; color: #1a1620; font-weight: 600; }
+  #stopp { background: rgba(255,255,255,.12); color: inherit; }
+  #status { color: #e0a85c; min-height: 1.5em; margin-bottom: 18px; }
+  .balken { height: 3px; background: rgba(255,255,255,.1); border-radius: 2px; overflow: hidden; margin-bottom: 26px; }
+  .balken div { height: 100%; width: 0; background: #e0a85c; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Klanglabor</h1>
+  <p class="unter">Varianten für die Klänge unten im Spiel. Jede läuft etwa 20 Sekunden. Kopfhörer machen das tiefe Grollen hörbar.</p>
+  <div class="leiste"><button id="alle">▶ Alle nacheinander</button><button id="stopp">■ Stopp</button></div>
+  <div id="status"></div>
+  <div class="balken"><div id="fort"></div></div>
+  <div id="liste"></div>
+</main>
+<script>
+const VARIANTEN = [
+  { name: "Wie jetzt im Spiel", txt: "Schwebender D-Moll-Akkord, leise Glocken mit Echo.", opt: {} },
+  { name: "+ Fremde Töne", txt: "Ab und zu ein dissonanter Ton (kleine Sekunde, Tritonus), dazu schwillt gelegentlich ein fremder Ton im Akkord an.", opt: { dissonanz: true } },
+  { name: "+ Tiefes Grollen", txt: "Darunter ein kaum hörbares, langsam atmendes Grollen, sehr tief.", opt: { grollen: true } },
+  { name: "+ Höhlenhall", txt: "Viel langer, dunkler Hall: die Glocken klingen wie in einer großen Höhle.", opt: { hoehle: true } },
+  { name: "+ Metall und Wasser", txt: "Vereinzelt entferntes Metallschaben und Wassertropfen.", opt: { geraeusche: true } },
+  { name: "Alles zusammen", txt: "Fremde Töne, Grollen, Höhlenhall, Metall und Wasser.", opt: { dissonanz: true, grollen: true, hoehle: true, geraeusche: true } },
+];
+const DAUER = 20;
+let ctx = null, laufend = null, kette = null, fortTimer = null;
+
+function rauschPuffer(sek, braun) {
+  const len = Math.floor(ctx.sampleRate * sek), b = ctx.createBuffer(1, len, ctx.sampleRate), d = b.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; if (braun) { last = (last + 0.02 * w) / 1.02; d[i] = last * 3.5; } else d[i] = w; }
+  return b;
+}
+function hallImpuls(sek, abfall) {
+  const len = Math.floor(ctx.sampleRate * sek), b = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let k = 0; k < 2; k++) { const d = b.getChannelData(k); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, abfall); }
+  return b;
+}
+
+function spielen(opt) {
+  const t0 = ctx.currentTime, timer = [], quellen = [];
+  const master = ctx.createGain(); master.gain.setValueAtTime(0, t0); master.gain.linearRampToValueAtTime(1, t0 + 2);
+  master.connect(ctx.destination);
+  // Hall: Echo wie im Spiel, optional Höhle
+  const echo = ctx.createDelay(2); echo.delayTime.value = 0.45;
+  const rueck = ctx.createGain(); rueck.gain.value = 0.55;
+  const echoFilter = ctx.createBiquadFilter(); echoFilter.type = "lowpass"; echoFilter.frequency.value = 1800;
+  echo.connect(echoFilter).connect(rueck).connect(echo); echoFilter.connect(master);
+  let hoehle = null;
+  if (opt.hoehle) {
+    hoehle = ctx.createConvolver(); hoehle.buffer = hallImpuls(6, 3);
+    const hf = ctx.createBiquadFilter(); hf.type = "lowpass"; hf.frequency.value = 1200;
+    const hg = ctx.createGain(); hg.gain.value = 1.4;
+    hoehle.connect(hf).connect(hg).connect(master);
+  }
+  const ziel = (knoten, nass = 1) => { knoten.connect(master); knoten.connect(echo); if (hoehle) { const g = ctx.createGain(); g.gain.value = nass; knoten.connect(g).connect(hoehle); } };
+
+  // Klangteppich
+  const weich = ctx.createBiquadFilter(); weich.type = "lowpass"; weich.frequency.value = 900; ziel(weich, 0.5);
+  [73.42, 110.0, 146.83, 174.61, 329.63].forEach((f, i) => {
+    for (const v of [-0.4, 0.4]) {
+      const o = ctx.createOscillator(); o.type = i < 2 ? "sine" : "triangle"; o.frequency.value = f + v;
+      const g = ctx.createGain(); g.gain.value = 0.025;
+      const lfo = ctx.createOscillator(); lfo.frequency.value = 0.04 + i * 0.023;
+      const lg = ctx.createGain(); lg.gain.value = 0.02; lfo.connect(lg).connect(g.gain);
+      o.connect(g).connect(weich); o.start(); lfo.start(); quellen.push(o, lfo);
+    }
+  });
+  // Fremder Ton im Akkord (Tritonus G#), schwillt langsam an und ab
+  if (opt.dissonanz) {
+    const o = ctx.createOscillator(); o.type = "triangle"; o.frequency.value = 207.65;
+    const g = ctx.createGain(); g.gain.setValueAtTime(0, t0);
+    g.gain.linearRampToValueAtTime(0, t0 + 5); g.gain.linearRampToValueAtTime(0.03, t0 + 10); g.gain.linearRampToValueAtTime(0, t0 + 16);
+    o.connect(g).connect(weich); o.start(); quellen.push(o);
+  }
+  // Grollen
+  if (opt.grollen) {
+    const r = ctx.createBufferSource(); r.buffer = rauschPuffer(4, true); r.loop = true;
+    const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 70;
+    const g = ctx.createGain(); g.gain.value = 0.5;
+    const lfo = ctx.createOscillator(); lfo.frequency.value = 0.07; const lg = ctx.createGain(); lg.gain.value = 0.35; lfo.connect(lg).connect(g.gain);
+    r.connect(lp).connect(g).connect(master); r.start(); lfo.start();
+    const s = ctx.createOscillator(); s.frequency.value = 36.71; const sg = ctx.createGain(); sg.gain.value = 0.12; s.connect(sg).connect(master); s.start();
+    quellen.push(r, lfo, s);
+  }
+  // Glocken
+  const toene = [293.66, 349.23, 392.0, 440.0, 523.25, 587.33, 698.46];
+  const fremd = [311.13, 415.30, 622.25];
+  function glocke() {
+    const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime;
+    const schief = opt.dissonanz && Math.random() < 0.35;
+    o.type = "sine"; o.frequency.value = schief ? fremd[Math.floor(Math.random() * fremd.length)] : toene[Math.floor(Math.random() * toene.length)];
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.06, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 4);
+    o.connect(g); ziel(g, 1); o.start(t); o.stop(t + 4.1);
+    timer.push(setTimeout(glocke, 2500 + Math.random() * 4500));
+  }
+  timer.push(setTimeout(glocke, 1200));
+  // Metall und Wasser
+  if (opt.geraeusche) {
+    function metall() {
+      const t = ctx.currentTime, r = ctx.createBufferSource(); r.buffer = rauschPuffer(3, false);
+      const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.05, t + 0.8); g.gain.linearRampToValueAtTime(0, t + 2.8);
+      [1830, 2710, 3390].forEach(f => {
+        const bp = ctx.createBiquadFilter(); bp.type = "bandpass"; bp.Q.value = 60;
+        bp.frequency.setValueAtTime(f, t); bp.frequency.linearRampToValueAtTime(f * 0.93, t + 2.8);
+        r.connect(bp).connect(g);
+      });
+      const pan = ctx.createStereoPanner(); pan.pan.value = Math.random() * 1.6 - 0.8;
+      g.connect(pan); ziel(pan, 1.5); r.start(t); r.stop(t + 3);
+      timer.push(setTimeout(metall, 6000 + Math.random() * 6000));
+    }
+    function tropfen() {
+      const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
+      const f = 900 + Math.random() * 900;
+      o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 2.2, t + 0.06);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.09, t + 0.005); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+      const pan = ctx.createStereoPanner(); pan.pan.value = Math.random() * 1.4 - 0.7;
+      o.connect(g).connect(pan); ziel(pan, 1.2); o.start(t); o.stop(t + 0.15);
+      timer.push(setTimeout(tropfen, Math.random() < 0.3 ? 300 + Math.random() * 400 : 2000 + Math.random() * 3500));
+    }
+    timer.push(setTimeout(metall, 4000)); timer.push(setTimeout(tropfen, 2000));
+  }
+  return {
+    stopp(sofort) {
+      timer.forEach(clearTimeout); timer.length = 0;
+      const t = ctx.currentTime; master.gain.cancelScheduledValues(t); master.gain.setValueAtTime(master.gain.value, t);
+      master.gain.linearRampToValueAtTime(0, t + (sofort ? 0.3 : 2.5));
+      setTimeout(() => { quellen.forEach(q => { try { q.stop(); } catch (e) {} }); master.disconnect(); }, sofort ? 400 : 2800);
+    },
+  };
+}
+
+const liste = document.getElementById("liste"), status = document.getElementById("status"), fort = document.getElementById("fort");
+const knoepfe = VARIANTEN.map((v, i) => {
+  const b = document.createElement("button"); b.className = "knopf";
+  b.innerHTML = `<span class="nr">${i + 1}</span><span><b>${v.name}</b><span class="txt">${v.txt}</span></span>`;
+  b.onclick = () => { allesStopp(); variante(i).catch(() => {}); };
+  liste.appendChild(b); return b;
+});
+function allesStopp(sofort = true) {
+  if (kette) { kette.abbruch = true; kette = null; }
+  if (laufend) { laufend.stopp(sofort); laufend = null; }
+  clearInterval(fortTimer); fort.style.width = "0"; knoepfe.forEach(k => k.classList.remove("an")); status.textContent = "";
+}
+function variante(i, ablauf) {
+  if (!ctx) ctx = new AudioContext();
+  ctx.resume();
+  knoepfe.forEach(k => k.classList.remove("an")); knoepfe[i].classList.add("an");
+  status.textContent = `Läuft: ${i + 1} – ${VARIANTEN[i].name}`;
+  const meins = spielen(VARIANTEN[i].opt); laufend = meins;
+  const start = performance.now(); clearInterval(fortTimer);
+  fortTimer = setInterval(() => { fort.style.width = Math.min(100, (performance.now() - start) / (DAUER * 10)) + "%"; }, 100);
+  return new Promise((ok, nein) => setTimeout(() => {
+    if (laufend !== meins || (ablauf && ablauf.abbruch)) return nein(); // inzwischen etwas anderes gestartet
+    laufend.stopp(false); laufend = null;
+    knoepfe[i].classList.remove("an"); status.textContent = ""; clearInterval(fortTimer); fort.style.width = "0";
+    ok();
+  }, DAUER * 1000));
+}
+document.getElementById("stopp").onclick = () => allesStopp();
+document.getElementById("alle").onclick = async () => {
+  allesStopp(); const ablauf = { abbruch: false }; kette = ablauf;
+  try { for (let i = 0; i < VARIANTEN.length; i++) { if (ablauf.abbruch) break; await variante(i, ablauf); await new Promise(r => setTimeout(r, 2000)); } } catch (e) {}
+};
+</script>
+</body>
+</html>
