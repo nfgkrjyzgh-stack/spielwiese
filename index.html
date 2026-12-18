@@ -34,6 +34,7 @@ import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { VRButton } from "three/addons/webxr/VRButton.js";
 
 // ---- Szene, Kamera, Renderer ----
 const scene = new THREE.Scene();
@@ -47,6 +48,18 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); // volle Retina-Auflös
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 document.body.appendChild(renderer.domElement);
+
+// ---- VR (Meta Quest & Co.): Kamera hängt an einem „Halter“, den das Spiel bewegt; den Kopf bewegt die Brille ----
+renderer.xr.enabled = true;
+const rig = new THREE.Group(); scene.add(rig); rig.add(camera);
+if (navigator.xr) navigator.xr.isSessionSupported("immersive-vr").then(ok => {
+  if (!ok) return; // am Mac ohne Brille: kein Knopf
+  const knopf = VRButton.createButton(renderer); knopf.style.zIndex = "10000"; document.body.appendChild(knopf);
+}).catch(() => {});
+renderer.xr.addEventListener("sessionstart", () => {
+  start.style.display = "none"; kreuz.style.display = "none"; aktiv = true; windStarten();
+});
+renderer.xr.addEventListener("sessionend", () => { aktiv = false; start.style.display = "flex"; });
 
 // ---- Licht ----
 // Kühles Himmelslicht von oben, wenig Aufhellung von unten: Schattenseiten bleiben bläulich-dunkel
@@ -632,7 +645,7 @@ function heyPruefen() {
 function windAktualisieren(t) {
   if (!wind) return;
   // Solange „Klicken zum Spielen“ zu sehen ist, schweigt alles
-  const pause = getComputedStyle(start).display !== "none";
+  const pause = getComputedStyle(start).display !== "none" && !renderer.xr.isPresenting;
   if (pause && wind.ctx.state === "running") wind.ctx.suspend();
   if (!pause && wind.ctx.state === "suspended") wind.ctx.resume();
   const hoehe = spieler.y - AUGEN;
@@ -644,9 +657,35 @@ function windAktualisieren(t) {
 }
 
 nurModellAnwenden(); // Start: nur das 3D-Modell sichtbar
+// Controller: linker Stick laufen (in Blickrichtung), Abzug links = rennen; rechter Stick links/rechts = 30°-Drehung; A = springen
+const vrBlick = new THREE.Vector3(), kamWelt = new THREE.Vector3();
+let drehBereit = true;
+function vrSteuerung(dt) {
+  const sitzung = renderer.xr.getSession(); if (!sitzung) return;
+  for (const q of sitzung.inputSources) {
+    const gp = q.gamepad; if (!gp || gp.axes.length < 4) continue;
+    const x = gp.axes[2], y = gp.axes[3];
+    if (q.handedness === "left" && Math.hypot(x, y) > 0.15) {
+      camera.getWorldDirection(vrBlick); vrBlick.y = 0; vrBlick.normalize();
+      const v = (gp.buttons[0] && gp.buttons[0].pressed ? 10 : 3.5) * dt;
+      const dx = (vrBlick.x * -y + -vrBlick.z * x) * v, dz = (vrBlick.z * -y + vrBlick.x * x) * v;
+      const n = spieler.clone(); n.x += dx; if (stoesst(n)) n.x = spieler.x;
+      n.z += dz; if (stoesst(n)) n.z = spieler.z;
+      spieler.x = n.x; spieler.z = n.z;
+    }
+    if (q.handedness === "right") {
+      if (Math.abs(x) > 0.7 && drehBereit) { yaw -= Math.sign(x) * Math.PI / 6; drehBereit = false; }
+      if (Math.abs(x) < 0.3) drehBereit = true;
+      if (gp.buttons[4] && gp.buttons[4].pressed && aufBoden) { tempo.y = 8; aufBoden = false; }
+    }
+  }
+}
+
 function schritt() {
   const dt = Math.min(uhr.getDelta(), 0.05);
-  if (aktiv) {
+  const vr = renderer.xr.isPresenting;
+  if (vr) vrSteuerung(dt);
+  else if (aktiv) {
     const v = (tasten.ShiftLeft || tasten.ShiftRight) ? 12 : 6;
     const vor = (tasten.KeyW ? 1 : 0) - (tasten.KeyS ? 1 : 0), seit = (tasten.KeyD ? 1 : 0) - (tasten.KeyA ? 1 : 0);
     const sx = Math.sin(yaw), cz = Math.cos(yaw);
@@ -661,18 +700,18 @@ function schritt() {
   const b = bodenHoehe(spieler) + AUGEN;
   if (spieler.y <= b) { spieler.y = b; tempo.y = 0; aufBoden = true; }
   portalPruefen(); portalZeit.value = uhr.elapsedTime; windAktualisieren(uhr.elapsedTime); heyPruefen();
-  camera.position.copy(spieler);
-  camera.rotation.set(pitch, yaw, 0, "YXZ");
+  if (vr) { rig.position.set(spieler.x, spieler.y - AUGEN, spieler.z); rig.rotation.set(0, yaw, 0); } // Brille liefert Kopfhöhe und Blick
+  else { rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0); camera.position.copy(spieler); camera.rotation.set(pitch, yaw, 0, "YXZ"); }
+  camera.getWorldPosition(kamWelt);
   fpsZahl++; const jetzt = performance.now(); if (jetzt - fpsStart > 1000) { fps = fpsZahl * 1000 / (jetzt - fpsStart); fpsZahl = 0; fpsStart = jetzt; }
   hud.textContent = `Position ${spieler.x.toFixed(0)} / ${spieler.z.toFixed(0)} · Höhe ${(spieler.y - AUGEN).toFixed(1)} m · ${fps.toFixed(0)} Bilder/s`;
-  const kl = koepfe.worldToLocal(camera.position.clone());
+  const kl = koepfe.worldToLocal(kamWelt.clone());
   pappe.rotation.y = Math.atan2(kl.x - pappe.position.x, kl.z - pappe.position.z);
-  himmel.position.copy(camera.position);
-  strahlenAktualisieren();
-  composer.render();
-  requestAnimationFrame(schritt);
+  himmel.position.copy(kamWelt);
+  if (vr) renderer.render(scene, camera);          // in VR ohne Lichtstrahlen-Nachbearbeitung (geht dort nicht und kostet zu viel)
+  else { strahlenAktualisieren(); composer.render(); }
 }
-schritt();
+renderer.setAnimationLoop(schritt);
 addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); });
 </script>
 </body>
