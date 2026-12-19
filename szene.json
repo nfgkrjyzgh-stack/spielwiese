@@ -1,13 +1,88 @@
 {
-  "start": { "position": [7, 0, 33], "blick": [0.35, 0.1] },
-  "licht": { "nebel": 0.0011, "sonne": [-193, 98, -673], "sonnenStaerke": 2.6, "himmelslicht": 0.55, "strahlen": 0.4, "schattenAufloesung": 4096, "schattenBereich": 300 },
-  "darstellung": { "aufloesung": 1.5, "schatten": true, "blickwinkel": 75, "sichtweite": 4000, "strahlenProben": 24 },
+  "start": {
+    "position": [
+      7,
+      0,
+      33
+    ],
+    "blick": [
+      0.35,
+      0.1
+    ]
+  },
+  "licht": {
+    "nebel": 0.0011,
+    "sonne": [
+      -193,
+      98,
+      -673
+    ],
+    "sonnenStaerke": 2.6,
+    "himmelslicht": 0.55,
+    "strahlen": 0.4,
+    "schattenAufloesung": 4096,
+    "schattenBereich": 300
+  },
+  "darstellung": {
+    "aufloesung": 1.5,
+    "schatten": true,
+    "blickwinkel": 75,
+    "sichtweite": 4000,
+    "strahlenProben": 24
+  },
   "boden": {},
-  "groessenvergleich": { "position": [0, 0, 0], "drehung": 0, "skala": 1 },
-  "hochhaus": { "position": [0, 0, 0], "drehung": 0, "skala": 1 },
-  "koepfe": { "position": [0, 0, 0], "modellSkala": 6.8, "modellPosition": [-5.5, 0, 6] },
-  "portale": { "unten": [-13, 0, 6], "oben": [-14.5, 320, -209] },
-  "klang": { "wind": 0.5, "mystik": 0.9 },
-  "fernsteuerung": { "befehl": "zum-portal-oben-1", "zeit": 1797684924677, "ziel": "-14.5,320,-204", "blick": "0,0" },
-  "knopf": { "position": [10.35, 320, -209.65] }
+  "groessenvergleich": {
+    "position": [
+      0,
+      0,
+      0
+    ],
+    "drehung": 0,
+    "skala": 1
+  },
+  "hochhaus": {
+    "position": [
+      0,
+      0,
+      0
+    ],
+    "drehung": 0,
+    "skala": 1
+  },
+  "koepfe": {
+    "position": [
+      0,
+      0,
+      0
+    ],
+    "modellSkala": 6.8,
+    "modellPosition": [
+      -5.5,
+      0,
+      6
+    ]
+  },
+  "portale": {
+    "unten": [
+      -13,
+      0,
+      6
+    ],
+    "oben": [
+      -14.5,
+      320,
+      -209
+    ]
+  },
+  "klang": {
+    "wind": 0.5,
+    "mystik": 0.9
+  },
+  "fernsteuerung": {
+    "befehl": "zum-portal-oben-1",
+    "zeit": 1797684924677,
+    "ziel": "-14.5,320,-204",
+    "blick": "0,0"
+  },
+  "knopf": {}
 }

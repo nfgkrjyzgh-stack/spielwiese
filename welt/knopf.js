@@ -3,16 +3,17 @@
 // Er öffnet die Glasbrüstung gegenüber und fährt einen 50 m langen Glassteg in die Luft aus; nochmal drücken: zurück. Lage: szene.json → knopf.position (Fußpunkt der Säule).
 export default function aufbauen(w) {
   const { THREE, renderer, gruppe, schild } = w;
+  const basis = new THREE.Group(); gruppe.add(basis); // wandert jedes Bild hinter den Rücken der Büste
   const H = 1.0; // Säulenhöhe
   const saeule = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, H, 24), new THREE.MeshStandardMaterial({ color: 0x8a7f72, roughness: 0.9 }));
-  saeule.position.y = H / 2; saeule.castShadow = true; gruppe.add(saeule);
+  saeule.position.y = H / 2; saeule.castShadow = true; basis.add(saeule);
   const fassung = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.03, 32), new THREE.MeshStandardMaterial({ color: 0x333333, metalness: 0.7, roughness: 0.3 }));
-  fassung.position.y = H + 0.015; gruppe.add(fassung);
+  fassung.position.y = H + 0.015; basis.add(fassung);
   const kappeMat = new THREE.MeshStandardMaterial({ color: 0xd62828, emissive: 0xff2020, emissiveIntensity: 0.25, roughness: 0.35 });
   const kappe = new THREE.Mesh(new THREE.SphereGeometry(0.085, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), kappeMat);
-  kappe.scale.y = 0.6; kappe.position.y = H + 0.03; gruppe.add(kappe);
-  const licht = new THREE.PointLight(0xff4040, 0, 4); licht.position.y = H + 0.3; gruppe.add(licht);
-  const s = schild("Drück mich"); s.scale.set(0.8, 0.2, 1); s.position.y = H + 0.45; gruppe.add(s);
+  kappe.scale.y = 0.6; kappe.position.y = H + 0.03; basis.add(kappe);
+  const licht = new THREE.PointLight(0xff4040, 0, 4); licht.position.y = H + 0.3; basis.add(licht);
+  const s = schild("Drück mich"); s.scale.set(0.8, 0.2, 1); s.position.y = H + 0.45; basis.add(s);
 
   // Steg: Glasboden mit Metallkanten, 3 m breit, 50 m lang, wächst von der Plattform-Hinterkante (z = −214) in die Luft.
   // Er hängt nicht an der Knopf-Gruppe (die steht in der Ecke), sondern direkt in Weltkoordinaten.
@@ -32,6 +33,7 @@ export default function aufbauen(w) {
   stegAnwenden();
 
   let gedrueckt = 0, sperre = 0;
+  let suchZeit = 1; const umriss = new THREE.Box3(), mitte = new THREE.Vector3(), groesse = new THREE.Vector3(), hinten = new THREE.Vector3();
   function ausloesen() {
     if (sperre > 0) return;
     sperre = 1.0; gedrueckt = 0.25;
@@ -68,6 +70,18 @@ export default function aufbauen(w) {
     hilfe: "E: Knopf drücken (in der Nähe)",
     tasten: { KeyE: () => { kappe.getWorldPosition(oben); if (oben.distanceTo(w.spieler) < 2.5) ausloesen(); } },
     update(dt) {
+      // Platz direkt hinter dem Rücken der Büste: Mitte ihres Umrisses, dann ein Stück nach hinten (die Büste schaut
+      // entlang +z ihrer Reihe; dreht sich die Reihe um, geht der Knopf mit). Ohne Büste: alte Ecke an der Turmkrone.
+      if ((suchZeit += dt) > 0.25) {
+        suchZeit = 0;
+        let buste = null; w.scene.traverse(o => { if (o.userData && o.userData.modell && o.visible) buste = o; });
+        if (buste && buste.parent) {
+          umriss.setFromObject(buste); umriss.getCenter(mitte); umriss.getSize(groesse);
+          buste.parent.getWorldQuaternion(q); hinten.set(0, 0, -1).applyQuaternion(q); hinten.y = 0; hinten.normalize();
+          const halb = Math.abs(hinten.x) * groesse.x / 2 + Math.abs(hinten.z) * groesse.z / 2;
+          basis.position.set(mitte.x + hinten.x * (halb + 0.35), umriss.min.y, mitte.z + hinten.z * (halb + 0.35));
+        } else basis.position.set(10.35, 320, -209.65);
+      }
       sperre = Math.max(0, sperre - dt);
       // Draufdrücken mit dem Controller
       if (renderer.xr.isPresenting) {
