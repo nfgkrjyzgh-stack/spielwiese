@@ -84,8 +84,8 @@ export default function aufbauen(w) {
   // „Hey“: einmal pro Besuch oben, kurz bevor man um die Ecke zur rechten Seite biegt; die Köpfe schauen dir entgegen
   let hey = null;
   w.wennAudio(async ctx => {
-    for (const endung of ["m4a", "mp3", "wav"]) {
-      try { const r = await fetch("assets/hey." + endung); if (!r.ok) continue; hey = await ctx.decodeAudioData(await r.arrayBuffer()); return; } catch (e) {}
+    for (const datei of ["hey_chor.m4a", "hey.m4a"]) {   // Chor-Fassung (5 Stimmen, halb so schnell, 3 Halbtöne tiefer), sonst Original
+      try { const r = await fetch("assets/" + datei); if (!r.ok) continue; hey = await ctx.decodeAudioData(await r.arrayBuffer()); return; } catch (e) {}
     }
   });
   function heyPruefen() {
