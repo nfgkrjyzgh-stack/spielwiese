@@ -52,6 +52,8 @@ export default function aufbauen(w) {
     const a = weg[P.teil], b = weg[P.teil + 1]; ziel.lerpVectors(a, b, P.t); return ziel;
   }
   plattenLage(platte.position);
+  // Wurde der Baustein mitten in einer Fahrt ausgetauscht, steht die Platte irgendwo in der Luft: dann weiterfahren
+  if (!((P.teil === 0 && P.t === 0) || (P.teil === weg.length - 2 && P.t === 1))) faehrt = true;
   let suchZeit = 1; const umriss = new THREE.Box3(), mitte = new THREE.Vector3(), groesse = new THREE.Vector3(), hinten = new THREE.Vector3();
   function ausloesen() {
     if (sperre > 0) return;
