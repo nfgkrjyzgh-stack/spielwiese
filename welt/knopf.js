@@ -130,7 +130,10 @@ export default function aufbauen(w) {
       if (!faehrt) {
         if (!drauf) absteigen = false;
         draufZeit = drauf && !absteigen ? draufZeit + dt : 0;
-        if (draufZeit > 1) { faehrt = true; P.ziel = unten ? 1 : 0; draufZeit = 0; }
+        if (draufZeit > 1) {
+          faehrt = true; P.ziel = unten ? 1 : 0; draufZeit = 0;
+          if (unten) w.geteilt.aufzugFahrten = (w.geteilt.aufzugFahrten || 0) + 1; // Klang startet den Mönchsgesang
+        }
       } else {
         // fahren: ein Abschnitt nach dem anderen, gleichmäßiges Tempo
         alt.copy(platte.position);

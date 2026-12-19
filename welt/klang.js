@@ -71,13 +71,25 @@ export default function aufbauen(w) {
       o.connect(g); g.connect(mystik); g.connect(hall); g.connect(hoehle); o.start(t); o.stop(t + 4.1);
       w.timeout(glocke, 2500 + Math.random() * 6000);
     })();
-    // Mönchsgesang für das Dach der Turmkrone (381 m): läuft in Schleife, ist aber nur dort zu hören
-    const choral = ctx.createGain(); choral.gain.value = 0; choral.connect(ziel);
-    fetch("assets/choral_oben.m4a").then(r => r.arrayBuffer()).then(b => ctx.decodeAudioData(b)).then(puffer => {
-      const q = ctx.createBufferSource(); q.buffer = puffer; q.loop = true; q.connect(choral); q.start(); laufend.push(q);
-    }).catch(e => console.warn("Choral nicht geladen", e));
-    k = { ctx, filter, windLaut, mystik, choral };
+    // Mönchsgesang: startet, sobald der Aufzug am Stegende losfährt (geteilt.aufzugFahrten zählt hoch),
+    // blendet sanft ein, läuft einmal durch und blendet am Ende aus
+    let choralPuffer = null;
+    fetch("assets/choral_oben.m4a").then(r => r.arrayBuffer()).then(b => ctx.decodeAudioData(b)).then(p => { choralPuffer = p; })
+      .catch(e => console.warn("Choral nicht geladen", e));
+    let choralJetzt = null;
+    const choralStarten = () => {
+      if (!choralPuffer) return;
+      const t0 = ctx.currentTime, dauer = choralPuffer.duration;
+      if (choralJetzt) { const alt = choralJetzt; alt.g.gain.cancelScheduledValues(t0); alt.g.gain.setTargetAtTime(0, t0, 0.5); alt.q.stop(t0 + 3); }
+      const g = ctx.createGain(); g.connect(ziel);
+      g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(laut.choral, t0 + 4);
+      g.gain.setValueAtTime(laut.choral, t0 + dauer - 6); g.gain.linearRampToValueAtTime(0, t0 + dauer);
+      const q = ctx.createBufferSource(); q.buffer = choralPuffer; q.connect(g); q.start(t0); laufend.push(q);
+      choralJetzt = { q, g };
+    };
+    k = { ctx, filter, windLaut, mystik, choralStarten };
   });
+  let fahrtenStand = null;
   return {
     hilfe: "Musik oben: „Gregorian Chant“ von Kevin MacLeod, CC BY 3.0",
     werte(v) { laut = { wind: v.wind ?? 0.5, mystik: v.mystik ?? 0.9, choral: v.choral ?? 0.8 }; },
@@ -87,9 +99,9 @@ export default function aufbauen(w) {
       const boe = 0.55 + 0.25 * Math.sin(t * 0.37) + 0.2 * Math.sin(t * 1.13 + 1.7) * Math.sin(t * 0.21);
       k.windLaut.gain.setTargetAtTime(laut.wind * oben * boe, k.ctx.currentTime, 0.3);
       k.mystik.gain.setTargetAtTime(laut.mystik * (1 - oben), k.ctx.currentTime, 0.5);
-      // Dach der Turmkrone: Füße über 378 m und innerhalb von 10 × 10 m um den Mast → Choral blendet in ca. 3 s ein
-      const s = w.spieler, aufDach = s.y - w.AUGEN > 378 && Math.abs(s.x) < 6.5 && Math.abs(s.z + 200) < 6.5;
-      k.choral.gain.setTargetAtTime(aufDach ? laut.choral : 0, k.ctx.currentTime, aufDach ? 1.2 : 0.8);
+      const fahrten = w.geteilt.aufzugFahrten || 0;
+      if (fahrtenStand === null) fahrtenStand = fahrten;
+      if (fahrten !== fahrtenStand) { fahrtenStand = fahrten; k.choralStarten(); }
       k.filter.frequency.setTargetAtTime(250 + 500 * boe * (0.4 + oben), k.ctx.currentTime, 0.3);
     },
     abbauen() { for (const n of laufend) try { n.stop(k ? k.ctx.currentTime + 1 : 0); } catch (e) {} },
