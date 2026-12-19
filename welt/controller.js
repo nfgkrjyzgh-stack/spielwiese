@@ -89,9 +89,8 @@ export default function aufbauen(w) {
       if (links && anzeigeAn !== links) { if (anzeigeAn) anzeigeAn.griff.remove(anzeige); links.griff.add(anzeige); anzeigeAn = links; }
       if ((anzeigeZeit += dt) > 0.3) {
         anzeigeZeit = 0;
-        const s = w.zustand.messen ? trefferPunkt : w.spieler;
-        const t = !s ? "Ziel: —" : w.zustand.messen ? `Ziel ${s.x.toFixed(0)} / ${s.z.toFixed(0)} · ${s.y.toFixed(0)} m`
-          : `${s.x.toFixed(0)} / ${s.z.toFixed(0)} · ${(s.y - w.AUGEN).toFixed(0)} m`;
+        const s = trefferPunkt;   // nur bei eingeschaltetem Messstrahl; sonst ist die Anzeige ganz weg
+        const t = !s ? "Ziel: —" : `Ziel ${s.x.toFixed(0)} / ${s.z.toFixed(0)} · ${s.y.toFixed(0)} m`;
         if (t !== anzeigeText) { anzeigeText = t; anzeigeMalen(t); }
       }
       // Taste B am rechten Controller (xr-standard: Knopf 5) schaltet den Messstrahl
@@ -115,6 +114,7 @@ export default function aufbauen(w) {
         if (treffer) { trefferPunkt = treffer.point; punkt.position.copy(treffer.point); }
       }
       punkt.visible = !!trefferPunkt;
+      anzeige.visible = !!w.zustand.messen;
     },
     abbauen() {
       if (anzeigeAn) anzeigeAn.griff.remove(anzeige);
