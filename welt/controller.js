@@ -17,6 +17,14 @@ export default function aufbauen(w) {
     zeiger.add(strahl); if (zeiger.parent !== halter) halter.add(zeiger);
     angehaengt.push({ griff, modell, zeiger, strahl });
   }
+  // Wird der Baustein mitten in einer VR-Sitzung geladen, sind die Controller schon „verbunden“ – das Signal dafür
+  // kam also vor uns. Dann melden wir die Verbindung selbst nach, damit die Modelle trotzdem geladen werden.
+  const sitzung = renderer.xr.getSession();
+  if (sitzung) [...sitzung.inputSources].forEach((quelle, i) => {
+    if (i > 1) return;
+    angehaengt[i].griff.dispatchEvent({ type: "connected", data: quelle });
+    angehaengt[i].zeiger.dispatchEvent({ type: "connected", data: quelle });
+  });
   return {
     abbauen() {
       for (const { griff, modell, zeiger, strahl } of angehaengt) {
