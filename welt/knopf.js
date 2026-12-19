@@ -72,7 +72,8 @@ export default function aufbauen(w) {
       // Draufdrücken mit dem Controller
       if (renderer.xr.isPresenting) {
         kappe.getWorldPosition(oben);
-        for (const gr of griffe) if (gr.visible && gr.getWorldPosition(g).distanceTo(oben) < 0.12) ausloesen();
+        // Griff-Mitte oder Zeiger-Spitze (vorne am Controller) nahe am Knopf → gedrückt (großzügig: 20 cm)
+        for (const gr of [...griffe, ...zeiger]) if (gr.visible && gr.getWorldPosition(g).distanceTo(oben) < 0.2) ausloesen();
       }
       gedrueckt = Math.max(0, gedrueckt - dt);
       kappe.position.y = H + 0.03 - (gedrueckt > 0 ? 0.025 : 0);
