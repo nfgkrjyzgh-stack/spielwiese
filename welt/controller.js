@@ -29,10 +29,30 @@ export default function aufbauen(w) {
     angehaengt[i].griff.dispatchEvent({ type: "connected", data: quelle });
     angehaengt[i].zeiger.dispatchEvent({ type: "connected", data: quelle });
   });
+  // Positionsanzeige am linken Controller (wie eine Armbanduhr): x / z und Höhe, zum Vorlesen
+  const anzeigeBild = document.createElement("canvas"); anzeigeBild.width = 512; anzeigeBild.height = 160;
+  const anzeigeTextur = new THREE.CanvasTexture(anzeigeBild); anzeigeTextur.colorSpace = THREE.SRGBColorSpace;
+  const anzeige = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.05),
+    new THREE.MeshBasicMaterial({ map: anzeigeTextur, transparent: true, fog: false, depthTest: false }));
+  anzeige.renderOrder = 9000; anzeige.position.set(0, 0.06, 0.02); anzeige.rotation.x = -0.6;
+  let anzeigeAn = null, anzeigeText = "", anzeigeZeit = 0;
+  function anzeigeMalen(text) {
+    const g = anzeigeBild.getContext("2d");
+    g.clearRect(0, 0, 512, 160); g.fillStyle = "rgba(10,20,40,.8)"; g.fillRect(0, 0, 512, 160);
+    g.fillStyle = "#fff"; g.font = "bold 56px -apple-system, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillText(text, 256, 82); anzeigeTextur.needsUpdate = true;
+  }
   // Rechter Strahl: so lang, bis er auf das Hochhaus trifft (sonst 1 km); die Länge wird jedes Bild neu gemessen
   const finder = new THREE.Raycaster(), ursprung = new THREE.Vector3(), richtung = new THREE.Vector3(), q = new THREE.Quaternion();
   return {
-    update() {
+    update(dt) {
+      const links = angehaengt.find(e => e.hand === "left");
+      if (links && anzeigeAn !== links) { if (anzeigeAn) anzeigeAn.griff.remove(anzeige); links.griff.add(anzeige); anzeigeAn = links; }
+      if ((anzeigeZeit += dt) > 0.3) {
+        anzeigeZeit = 0;
+        const s = w.spieler, t = `${s.x.toFixed(0)} / ${s.z.toFixed(0)} · ${(s.y - w.AUGEN).toFixed(0)} m`;
+        if (t !== anzeigeText) { anzeigeText = t; anzeigeMalen(t); }
+      }
       const hochhaus = w.scene.getObjectByName("hochhaus");
       for (const e of angehaengt) {
         if (e.hand !== "right") { e.strahl.scale.z = 1; continue; }
@@ -48,6 +68,8 @@ export default function aufbauen(w) {
       }
     },
     abbauen() {
+      if (anzeigeAn) anzeigeAn.griff.remove(anzeige);
+      anzeige.geometry.dispose(); anzeige.material.dispose(); anzeigeTextur.dispose();
       for (const { griff, modell, zeiger, strahl, verbunden } of angehaengt) {
         zeiger.removeEventListener("connected", verbunden);
         // Griff und Zeiger gibt es nur einmal (auch ein neuer Baustein nutzt sie) → nur die eigenen Teile abnehmen
