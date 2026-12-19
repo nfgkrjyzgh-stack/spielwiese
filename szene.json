@@ -84,5 +84,10 @@
     "ziel": "-14.5,320,-204",
     "blick": "0,0"
   },
-  "knopf": {}
+  "knopf": {},
+  "physik": {
+    "schwerkraft": 9.81,
+    "endgeschwindigkeit": 55,
+    "sprung": 3.1
+  }
 }

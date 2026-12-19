@@ -1,6 +1,6 @@
 {
- "kern": "afbb8df4eb99",
- "szene": "3f28064927cc",
+ "kern": "985fd00658fe",
+ "szene": "cb79a389c850",
  "welt": {
   "boden": "2865848e10bb",
   "controller": "44955020fe41",
@@ -12,6 +12,7 @@
   "knopf": "c70f7171f1d2",
   "koepfe": "243b0cf41d21",
   "licht": "8bb9133cccda",
+  "physik": "a10f5c9b1428",
   "portale": "b53a451c47b4"
  }
 }

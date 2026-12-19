@@ -115,6 +115,9 @@ function stoesst(p) {
   }
   return false;
 }
+// Physik-Werte: kommen live aus szene.json (Baustein „physik“), sonst diese Standardwerte
+let aufprall = 0;
+function physik() { return Object.assign({ schwerkraft: 9.81, endgeschwindigkeit: 55, sprung: 3.1 }, geteilt.physik || {}); }
 function bodenHoehe(p) {
   strahl.set(new THREE.Vector3(p.x, p.y + 0.5, p.z), unten); strahl.far = 200;
   const t = strahl.intersectObjects([...kollider], false)[0];
@@ -317,7 +320,7 @@ function vrSteuerung(dt) {
     if (q.handedness === "right") {
       if (Math.abs(x) > 0.7 && drehBereit) { yaw -= Math.sign(x) * Math.PI / 6; drehBereit = false; }
       if (Math.abs(x) < 0.3) drehBereit = true;
-      if (gp.buttons[4] && gp.buttons[4].pressed && aufBoden) { tempo.y = 8; aufBoden = false; }
+      if (gp.buttons[4] && gp.buttons[4].pressed && aufBoden) { tempo.y = physik().sprung; aufBoden = false; }
     }
   }
 }
@@ -339,12 +342,19 @@ function schritt() {
     const vor = (tasten.KeyW ? 1 : 0) - (tasten.KeyS ? 1 : 0), seit = (tasten.KeyD ? 1 : 0) - (tasten.KeyA ? 1 : 0);
     const sx = Math.sin(yaw), cz = Math.cos(yaw);
     bewegen((-sx * vor + cz * seit) * v * dt, (-cz * vor - sx * seit) * v * dt);
-    if (tasten.Space && aufBoden) { tempo.y = 8; aufBoden = false; }
+    if (tasten.Space && aufBoden) { tempo.y = physik().sprung; aufBoden = false; }
   }
-  tempo.y -= 22 * dt;
+  // Fallen: Erdschwerkraft plus Luftwiderstand (∝ v²), der die Geschwindigkeit bei „endgeschwindigkeit“ deckelt
+  const P = physik(), k = P.schwerkraft / (P.endgeschwindigkeit * P.endgeschwindigkeit);
+  tempo.y -= (P.schwerkraft + k * tempo.y * Math.abs(tempo.y)) * dt;
+  const vorherY = spieler.y;
   spieler.y += tempo.y * dt;
-  const b = bodenHoehe(spieler) + AUGEN;
-  if (spieler.y <= b) { spieler.y = b; tempo.y = 0; aufBoden = true; }
+  // Boden von der höheren der beiden Lagen aus suchen: so fällt man auch bei hohem Tempo nicht durch dünne Böden (Steg)
+  const b = bodenHoehe({ x: spieler.x, y: Math.max(vorherY, spieler.y), z: spieler.z }) + AUGEN;
+  if (spieler.y <= b) {
+    if (tempo.y < -12) aufprall = Math.min(1, -tempo.y / 40); // harter Aufprall: Bild wird kurz dunkel
+    spieler.y = b; tempo.y = 0; aufBoden = true;
+  }
   // Ton anhalten, solange „Klicken zum Spielen“ zu sehen ist
   if (audio) {
     const pause = start.style.display !== "none" && !vr;
@@ -360,6 +370,7 @@ function schritt() {
   if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
   for (const bs of bausteine.values()) if (bs.ergebnis.update) try { bs.ergebnis.update(dt, t); } catch (e) { console.error(e); }
   blende.material.opacity += (blendeZiel - blende.material.opacity) * Math.min(1, dt * 8);
+  if (aufprall > 0) { blende.material.opacity = Math.max(blende.material.opacity, aufprall); aufprall = Math.max(0, aufprall - dt * 1.2); }
   blende.visible = blende.material.opacity > 0.01;
   fpsZahl++; const jetzt = performance.now(); if (jetzt - fpsStart > 1000) { fps = fpsZahl * 1000 / (jetzt - fpsStart); fpsZahl = 0; fpsStart = jetzt; }
   hud.textContent = `Position ${spieler.x.toFixed(0)} / ${spieler.z.toFixed(0)} · Höhe ${(spieler.y - AUGEN).toFixed(1)} m · ${fps.toFixed(0)} Bilder/s`;
