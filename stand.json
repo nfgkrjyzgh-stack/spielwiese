@@ -1,10 +1,11 @@
 {
  "kern": "afbb8df4eb99",
- "szene": "89fafba99201",
+ "szene": "b6cdc30b7915",
  "welt": {
   "boden": "2865848e10bb",
   "controller": "f2db22ad1d13",
   "darstellung": "27d73d83339f",
+  "fernsteuerung": "6d73f8169bb2",
   "groessenvergleich": "2d6b16a69c90",
   "hochhaus": "6de79a127538",
   "klang": "ade49757fd0c",
