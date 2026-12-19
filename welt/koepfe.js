@@ -11,7 +11,7 @@ export default function aufbauen(w) {
     reihe.rotation.y = vonHinten ? Math.PI : 0;
     if (vonHinten) reihe.position.set(14.5 - 5.5, 320, -203 + 6); else reihe.position.set(14.5 + 5.5, 320, -203 - 6);
   }
-  ausrichten(z.vonHinten);
+  ausrichten(false); // feste Blickrichtung: Gesicht nach vorn (+z), Rücken zum Steg – egal, von wo man kommt
 
   // Splat: Datei in COLMAP-Koordinaten → aufrecht drehen, Gesicht nach +z, auf Lebensgröße skalieren
   const KOPF = {
@@ -95,7 +95,7 @@ export default function aufbauen(w) {
     const vorn = s.z > -192, hinten = s.z < -208;
     if (s.x < 6 || !(vorn || hinten)) return;
     z.heyGespielt = true;
-    ausrichten(hinten);
+    // (früher: Büste drehte sich zum Ankommenden; jetzt bleibt sie fest ausgerichtet)
     const ctx = w.audio();
     if (!hey || !ctx || ctx.state !== "running") return;
     const q = ctx.createBufferSource(); q.buffer = hey;

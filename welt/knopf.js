@@ -13,7 +13,6 @@ export default function aufbauen(w) {
   const kappe = new THREE.Mesh(new THREE.SphereGeometry(0.085, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), kappeMat);
   kappe.scale.y = 0.6; kappe.position.y = H + 0.03; basis.add(kappe);
   const licht = new THREE.PointLight(0xff4040, 0, 4); licht.position.y = H + 0.3; basis.add(licht);
-  const s = schild("Drück mich"); s.scale.set(0.8, 0.2, 1); s.position.y = H + 0.45; basis.add(s);
 
   // Steg: Glasboden mit Metallkanten, 3 m breit, 50 m lang, wächst von der Plattform-Hinterkante (z = −214) in die Luft.
   // Er hängt nicht an der Knopf-Gruppe (die steht in der Ecke), sondern direkt in Weltkoordinaten.
