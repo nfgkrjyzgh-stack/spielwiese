@@ -1,6 +1,6 @@
 // Baustein Knopf: eine Säule mit großem rotem Knopf. Auslösen: mit einem Controller daraufdrücken,
 // mit dem Zeigestrahl daraufzielen und den Abzug drücken, oder am Bildschirm in der Nähe die Taste E.
-// Was er auslöst, steht in ausloesen(). Lage: szene.json → knopf.position (Fußpunkt der Säule).
+// Er öffnet die Glasbrüstung gegenüber und fährt einen 50 m langen Glassteg in die Luft aus; nochmal drücken: zurück. Lage: szene.json → knopf.position (Fußpunkt der Säule).
 export default function aufbauen(w) {
   const { THREE, renderer, gruppe, schild } = w;
   const H = 1.0; // Säulenhöhe
@@ -14,10 +14,29 @@ export default function aufbauen(w) {
   const licht = new THREE.PointLight(0xff4040, 0, 4); licht.position.y = H + 0.3; gruppe.add(licht);
   const s = schild("Drück mich"); s.scale.set(0.8, 0.2, 1); s.position.y = H + 0.45; gruppe.add(s);
 
+  // Steg: Glasboden mit Metallkanten, 3 m breit, 50 m lang, wächst von der Plattform-Hinterkante (z = −214) in die Luft.
+  // Er hängt nicht an der Knopf-Gruppe (die steht in der Ecke), sondern direkt in Weltkoordinaten.
+  const STEG_L = 50, STEG_B = 3;
+  const steg = new THREE.Group(); steg.position.set(10.5, 320, -214); w.scene.add(steg);
+  const stegBoden = new THREE.Mesh(new THREE.BoxGeometry(STEG_B, 0.08, STEG_L).translate(0, -0.04, -STEG_L / 2),
+    new THREE.MeshStandardMaterial({ color: 0xbfe6ff, roughness: .05, metalness: .1, transparent: true, opacity: .25, depthWrite: false }));
+  stegBoden.renderOrder = 1; steg.add(stegBoden); w.kollision(stegBoden); // drauf stehen: der Kern sucht den Boden unter dir
+  for (const sx of [-1, 1]) {
+    const kante = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.2, STEG_L).translate(0, -0.1, -STEG_L / 2),
+      new THREE.MeshStandardMaterial({ color: 0x8a9096, roughness: .35, metalness: .8 }));
+    kante.position.x = sx * (STEG_B / 2 - 0.06); kante.castShadow = true; steg.add(kante);
+  }
+  const z = w.zustand; z.stegAus ??= false;
+  let stegStand = z.stegAus ? 1 : 0;
+  function stegAnwenden() { steg.scale.z = Math.max(0.0001, stegStand); steg.visible = stegStand > 0.001; }
+  stegAnwenden();
+
   let gedrueckt = 0, sperre = 0;
   function ausloesen() {
     if (sperre > 0) return;
-    sperre = 0.6; gedrueckt = 0.25;
+    sperre = 1.0; gedrueckt = 0.25;
+    z.stegAus = !z.stegAus;                                   // Steg aus- bzw. einfahren, Brüstung öffnen bzw. schließen
+    if (w.geteilt.durchgang) w.geteilt.durchgang(z.stegAus);
     // Wirkung (Platzhalter): heller Glockenton und Aufleuchten
     const ctx = w.audio();
     if (ctx && ctx.state === "running") {
@@ -37,11 +56,11 @@ export default function aufbauen(w) {
   const finder = new THREE.Raycaster(), q = new THREE.Quaternion(), o = new THREE.Vector3(), r = new THREE.Vector3();
   const zeiger = [0, 1].map(i => renderer.xr.getController(i));
   const beiAuswahl = e => {
-    const z = e.target; z.getWorldPosition(o); z.getWorldQuaternion(q); r.set(0, 0, -1).applyQuaternion(q);
+    const zg = e.target; zg.getWorldPosition(o); zg.getWorldQuaternion(q); r.set(0, 0, -1).applyQuaternion(q);
     finder.set(o, r); finder.far = 50;
     if (finder.intersectObjects([kappe, fassung, saeule], false).length) ausloesen();
   };
-  for (const z of zeiger) z.addEventListener("selectstart", beiAuswahl);
+  for (const zz of zeiger) zz.addEventListener("selectstart", beiAuswahl);
   const griffe = [0, 1].map(i => renderer.xr.getControllerGrip(i));
   const oben = new THREE.Vector3(), g = new THREE.Vector3();
 
@@ -59,7 +78,18 @@ export default function aufbauen(w) {
       kappe.position.y = H + 0.03 - (gedrueckt > 0 ? 0.025 : 0);
       kappeMat.emissiveIntensity = gedrueckt > 0 ? 1.5 : 0.25 + 0.1 * Math.sin(performance.now() / 300);
       licht.intensity *= Math.pow(0.02, dt);
+      // Steg wächst in ca. 4 s heraus (erst wenn die Brüstung versunken ist) und zieht sich in 3 s zurück
+      if (w.geteilt.durchgang) w.geteilt.durchgang(z.stegAus); // laufend melden: klappt auch, wenn das Hochhaus später neu geladen wird
+      const ziel = z.stegAus ? 1 : 0;
+      if (stegStand !== ziel) {
+        const schritt = z.stegAus ? dt / 4 : dt / 3;
+        stegStand = ziel > stegStand ? Math.min(ziel, stegStand + schritt) : Math.max(ziel, stegStand - schritt);
+        stegAnwenden();
+      }
     },
-    abbauen() { for (const z of zeiger) z.removeEventListener("selectstart", beiAuswahl); },
+    abbauen() {
+      for (const zz of zeiger) zz.removeEventListener("selectstart", beiAuswahl);
+      w.scene.remove(steg); steg.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+    },
   };
 }

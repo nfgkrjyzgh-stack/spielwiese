@@ -3,6 +3,7 @@
 export default function aufbauen(w) {
   const { THREE, gruppe, schild } = w;
   const grau = new THREE.MeshStandardMaterial({ color: 0xb8b4aa, roughness: .9 });
+  let tuerAnimieren = () => {}, durchgang = null;
   const stufen = [ // [Breite x, Tiefe z, von Höhe, bis Höhe]
     [129, 57,   0,  25], [100, 45,  25,  85], [ 90, 42,  85, 100], [ 80, 40, 100, 120], [ 60, 38, 120, 265],
     [ 45, 32, 265, 300], [ 38, 28, 300, 320], [ 20, 20, 320, 350], [ 10, 10, 350, 381],
@@ -37,12 +38,28 @@ export default function aufbauen(w) {
     const Y = 320, B = 38, D = 28, Z = -200, GLAS = 1.0, SPERRE = 2.5, DK = 0.05;
     const glas = new THREE.MeshStandardMaterial({ color: 0xbfe6ff, roughness: .05, metalness: .1, transparent: true, opacity: .18, depthWrite: false, side: THREE.DoubleSide });
     const metall = new THREE.MeshStandardMaterial({ color: 0x8a9096, roughness: .35, metalness: .8 });
-    const seiten = [[0, Z + D / 2 - DK / 2, B, DK], [0, Z - D / 2 + DK / 2, B, DK], [B / 2 - DK / 2, Z, DK, D], [-B / 2 + DK / 2, Z, DK, D]];
-    for (const [x, z, b, d] of seiten) {
-      const g = new THREE.Mesh(new THREE.BoxGeometry(b, GLAS, d), glas); g.position.set(x, Y + GLAS / 2, z); g.renderOrder = 1; gruppe.add(g);
-      const r = new THREE.Mesh(new THREE.BoxGeometry(Math.max(b, .06), .05, Math.max(d, .06)), metall); r.position.set(x, Y + GLAS, z); gruppe.add(r);
-      const k = new THREE.Mesh(new THREE.BoxGeometry(b, SPERRE, d)); k.visible = false; k.position.set(x, Y + SPERRE / 2, z); gruppe.add(k); w.kollision(k);
-    }
+    // Hinterkante (z = −214) in drei Stücke: links, Durchgang (x 8,5 … 12,5, gegenüber dem Knopf), rechts.
+    // Den Durchgang kann ein anderer Baustein öffnen: geteilt.durchgang(true/false)
+    const ZH = Z - D / 2 + DK / 2, DL = 8.5, DR = 12.5;
+    const seiten = [[0, Z + D / 2 - DK / 2, B, DK], [(-B / 2 + DL) / 2, ZH, DL + B / 2, DK], [(DR + B / 2) / 2, ZH, B / 2 - DR, DK],
+      [B / 2 - DK / 2, Z, DK, D], [-B / 2 + DK / 2, Z, DK, D]];
+    const teil = (x, z, b, d, ziel) => {
+      const g = new THREE.Mesh(new THREE.BoxGeometry(b, GLAS, d), glas); g.position.set(x, Y + GLAS / 2, z); g.renderOrder = 1; ziel.add(g);
+      const r = new THREE.Mesh(new THREE.BoxGeometry(Math.max(b, .06), .05, Math.max(d, .06)), metall); r.position.set(x, Y + GLAS, z); ziel.add(r);
+      const k = new THREE.Mesh(new THREE.BoxGeometry(b, SPERRE, d)); k.visible = false; k.position.set(x, Y + SPERRE / 2, z); ziel.add(k); w.kollision(k);
+      return k;
+    };
+    for (const [x, z, b, d] of seiten) teil(x, z, b, d, gruppe);
+    const tuer = new THREE.Group(); gruppe.add(tuer);
+    const tuerSperre = teil((DL + DR) / 2, ZH, DR - DL, DK, tuer);
+    let tuerZiel = w.zustand.durchgangOffen ? 1 : 0, tuerStand = tuerZiel;
+    durchgang = offen => { tuerZiel = offen ? 1 : 0; w.zustand.durchgangOffen = !!offen; };
+    w.geteilt.durchgang = durchgang;
+    tuerAnimieren = dt => { // Glas versinkt im Boden; Sperre ist weg, sobald es zu ist zu wenig steht
+      tuerStand += Math.sign(tuerZiel - tuerStand) * Math.min(Math.abs(tuerZiel - tuerStand), dt / 1.2);
+      tuer.position.y = -1.1 * tuerStand; tuer.visible = tuerStand < 0.99;
+      tuerSperre.position.y = tuerStand > 0.5 ? -1000 : Y + SPERRE / 2;
+    };
   }
   const antenne = new THREE.Mesh(new THREE.CylinderGeometry(.6, 1.5, 62, 8), grau);
   antenne.position.set(0, 381 + 31, -200); gruppe.add(antenne);
@@ -50,6 +67,8 @@ export default function aufbauen(w) {
   const sE2 = schild("Empire State"); sE2.scale.set(24, 6, 1); sE2.position.set(0, 32, -200 + 57 / 2 + 1); gruppe.add(sE2);
   return {
     hilfe: "O: oben aufs Hochhaus",
+    update(dt) { tuerAnimieren(dt); },
+    abbauen() { if (w.geteilt.durchgang === durchgang) delete w.geteilt.durchgang; },
     tasten: { KeyO: () => w.teleport(gruppe.localToWorld(new THREE.Vector3(0, 320 + w.AUGEN, -187.5)), Math.PI, -0.3) },
   };
 }
