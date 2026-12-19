@@ -31,7 +31,7 @@ export default function aufbauen(w) {
   function stegAnwenden() { steg.scale.z = Math.max(0.0001, stegStand); steg.visible = stegStand > 0.001; }
   stegAnwenden();
 
-  let gedrueckt = 0, sperre = 0, letzteY = null;
+  let gedrueckt = 0, sperre = 0, letzteY = null, sturzStand = null;
 
   // Aufzugplatte am Stegende: stellst du dich eine Sekunde drauf, fährt sie senkrecht hoch bis aufs Dach der Turmkrone
   // (381 m, wo der Sendemast beginnt) und dann waagrecht ans Dach heran. Oben genauso wieder drauf: zurück zum Steg.
@@ -90,9 +90,16 @@ export default function aufbauen(w) {
     tasten: { KeyE: () => { kappe.getWorldPosition(oben); if (oben.distanceTo(w.spieler) < 2.5) ausloesen(); } },
     update(dt) {
       // Sprung um mehr als 100 m nach oben in einem Bild = Ankunft oben (Portal, Taste O): Steg ist dann wieder eingefahren
-      if (letzteY !== null && w.spieler.y - letzteY > 100 && z.stegAus) {
-        z.stegAus = false; stegStand = 0; stegAnwenden();
+      if (letzteY !== null && w.spieler.y - letzteY > 100) {
+        if (z.stegAus) { z.stegAus = false; stegStand = 0; stegAnwenden(); }
         P.teil = 0; P.t = 0; P.ziel = 0; faehrt = false;          // Platte wieder unten ans Stegende
+      }
+      // Nach einem Sturz fährt die Platte von selbst zurück zum Steg
+      const stuerze = w.geteilt.stuerze || 0;
+      if (sturzStand === null) sturzStand = stuerze;
+      if (stuerze !== sturzStand) {
+        sturzStand = stuerze;
+        if (P.teil !== 0 || P.t !== 0) { P.ziel = 0; faehrt = true; absteigen = false; }
       }
       letzteY = w.spieler.y;
       // Platz direkt hinter dem Rücken der Büste: Mitte ihres Umrisses, dann ein Stück nach hinten (die Büste schaut

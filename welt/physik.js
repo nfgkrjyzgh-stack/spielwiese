@@ -16,6 +16,7 @@ export default function aufbauen(w) {
       if (d < -1e-4) return;                              // fällt gerade: höchsten Punkt merken, abwarten
       if (hoch - y > ab) {                                // gelandet nach tiefem Sturz → zurück zum Start
         const s = (window.spiel && window.spiel.werte.start) || { position: [7, 0, 33], blick: [0.35, 0.1] };
+        w.geteilt.stuerze = (w.geteilt.stuerze || 0) + 1;   // andere Bausteine (Aufzug) reagieren darauf
         w.teleport(new THREE.Vector3(s.position[0], s.position[1] + w.AUGEN, s.position[2]), s.blick[0], s.blick[1]);
         letztes = hoch = w.spieler.y; return;
       }
