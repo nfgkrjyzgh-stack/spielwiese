@@ -71,16 +71,25 @@ export default function aufbauen(w) {
       o.connect(g); g.connect(mystik); g.connect(hall); g.connect(hoehle); o.start(t); o.stop(t + 4.1);
       w.timeout(glocke, 2500 + Math.random() * 6000);
     })();
-    k = { ctx, filter, windLaut, mystik };
+    // Mönchsgesang für das Dach der Turmkrone (381 m): läuft in Schleife, ist aber nur dort zu hören
+    const choral = ctx.createGain(); choral.gain.value = 0; choral.connect(ziel);
+    fetch("assets/choral_oben.m4a").then(r => r.arrayBuffer()).then(b => ctx.decodeAudioData(b)).then(puffer => {
+      const q = ctx.createBufferSource(); q.buffer = puffer; q.loop = true; q.connect(choral); q.start(); laufend.push(q);
+    }).catch(e => console.warn("Choral nicht geladen", e));
+    k = { ctx, filter, windLaut, mystik, choral };
   });
   return {
-    werte(v) { laut = { wind: v.wind ?? 0.5, mystik: v.mystik ?? 0.9 }; },
+    hilfe: "Musik oben: „Gregorian Chant“ von Kevin MacLeod, CC BY 3.0",
+    werte(v) { laut = { wind: v.wind ?? 0.5, mystik: v.mystik ?? 0.9, choral: v.choral ?? 0.8 }; },
     update(dt, t) {
       if (!k) return;
       const oben = THREE.MathUtils.smoothstep(w.spieler.y - w.AUGEN, 30, 300); // am Boden still, oben voll
       const boe = 0.55 + 0.25 * Math.sin(t * 0.37) + 0.2 * Math.sin(t * 1.13 + 1.7) * Math.sin(t * 0.21);
       k.windLaut.gain.setTargetAtTime(laut.wind * oben * boe, k.ctx.currentTime, 0.3);
       k.mystik.gain.setTargetAtTime(laut.mystik * (1 - oben), k.ctx.currentTime, 0.5);
+      // Dach der Turmkrone: Füße über 378 m und innerhalb von 10 × 10 m um den Mast → Choral blendet in ca. 3 s ein
+      const s = w.spieler, aufDach = s.y - w.AUGEN > 378 && Math.abs(s.x) < 6.5 && Math.abs(s.z + 200) < 6.5;
+      k.choral.gain.setTargetAtTime(aufDach ? laut.choral : 0, k.ctx.currentTime, aufDach ? 1.2 : 0.8);
       k.filter.frequency.setTargetAtTime(250 + 500 * boe * (0.4 + oben), k.ctx.currentTime, 0.3);
     },
     abbauen() { for (const n of laufend) try { n.stop(k ? k.ctx.currentTime + 1 : 0); } catch (e) {} },
