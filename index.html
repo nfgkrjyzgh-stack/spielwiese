@@ -6,9 +6,10 @@
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: -apple-system, system-ui, sans-serif; }
   #start { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.45); cursor: pointer; }
-  #start div { background: rgba(20,20,40,.85); color: #fff; padding: 28px 40px; border-radius: 10px; text-align: center; line-height: 1.6; }
+  #start div { background: rgba(20,20,40,.85); color: #fff; padding: 28px 40px; border-radius: 10px; text-align: center; line-height: 1.6; max-width: 80vw; }
   #start b { font-size: 26px; display: block; margin-bottom: 8px; }
   #hud { position: fixed; left: 12px; bottom: 10px; color: #fff; font-size: 13px; text-shadow: 0 1px 2px #000; }
+  #meldung { position: fixed; right: 12px; bottom: 10px; color: #fff; font-size: 13px; text-shadow: 0 1px 2px #000; opacity: 0; transition: opacity .4s; }
   #kreuz { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #fff; opacity: .8; display: none; }
 </style>
 <script type="importmap">
@@ -24,12 +25,19 @@
 <div id="start"><div><b>Klicken zum Spielen</b>
 Laufen: W A S D · Springen: Leertaste · Rennen: Shift<br>
 Umsehen: Maus (oder mit gedrückter Maustaste ziehen)<br>
-K: vor die Köpfe · F: Fernglas · R: Splat-Renderer wechseln · M: Foto/Splat/Schilder ein/aus · O: oben aufs Hochhaus · U: zum Größenvergleich · Esc: Maus freigeben</div></div>
+<span id="hilfe"></span></div></div>
 <div id="kreuz"></div>
 <div id="hud"></div>
+<div id="meldung"></div>
 <script type="module">
+// =====================================================================================================
+// KERN: nur, was sich ausschließlich per Reload ändern lässt – Darstellung, VR, Steuerung, Physik,
+// Ton-Grundlage und das Nachladen. Die Welt selbst steckt in Bausteinen (welt/*.js) und Werten
+// (szene.json); die werden im laufenden Spiel ausgetauscht, ohne Reload.
+// Ändert sich dieser Kern, lädt die Seite neu: Position, Blick und Zustände bleiben erhalten,
+// der Übergang wird kurz abgeblendet.
+// =====================================================================================================
 import * as THREE from "three";
-import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
@@ -38,400 +46,102 @@ import { VRButton } from "three/addons/webxr/VRButton.js";
 
 // ---- Szene, Kamera, Renderer ----
 const scene = new THREE.Scene();
-// Dunst: wird mit der Entfernung exponentiell dichter (bei 200 m kaum, ab ca. 1 km deutlich)
-// Abendstimmung: warmer, goldener Dunst am Horizont
-scene.background = new THREE.Color(0xf0bb85);
-scene.fog = new THREE.FogExp2(0xf0bb85, 0.0011); // Nebel: bei 300 m schon spürbar, ab ca. 800 m dicht
 const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 4000);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); // volle Retina-Auflösung kostet zu viel Leistung
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 document.body.appendChild(renderer.domElement);
+const start = document.getElementById("start"), kreuz = document.getElementById("kreuz"), hud = document.getElementById("hud");
 
-// ---- VR (Meta Quest & Co.): Kamera hängt an einem „Halter“, den das Spiel bewegt; den Kopf bewegt die Brille ----
+// ---- VR: Kamera hängt an einem „Halter“, den das Spiel bewegt; den Kopf bewegt die Brille ----
 renderer.xr.enabled = true;
 const rig = new THREE.Group(); scene.add(rig); rig.add(camera);
-if (navigator.xr) navigator.xr.isSessionSupported("immersive-vr").then(ok => {
-  if (!ok) return; // am Mac ohne Brille: kein Knopf
-  const knopf = VRButton.createButton(renderer); knopf.style.zIndex = "10000"; document.body.appendChild(knopf);
-}).catch(() => {});
-renderer.xr.addEventListener("sessionstart", () => {
-  start.style.display = "none"; kreuz.style.display = "none"; aktiv = true; windStarten();
-});
+const XR_OPTIONEN = { optionalFeatures: ["local-floor", "bounded-floor", "layers"] };
+if (navigator.xr) {
+  navigator.xr.isSessionSupported("immersive-vr").then(ok => {
+    if (!ok) return; // am Mac ohne Brille: kein Knopf
+    const knopf = VRButton.createButton(renderer, XR_OPTIONEN); knopf.style.zIndex = "10000"; document.body.appendChild(knopf);
+  }).catch(() => {});
+  // Quest-Browser: nach einem Reload darf die Seite direkt wieder in VR gehen (falls der Browser das erlaubt)
+  navigator.xr.addEventListener("sessiongranted", () => {
+    navigator.xr.requestSession("immersive-vr", XR_OPTIONEN).then(s => renderer.xr.setSession(s)).catch(() => {});
+  });
+}
+renderer.xr.addEventListener("sessionstart", () => { start.style.display = "none"; kreuz.style.display = "none"; aktiv = true; audioStarten(); });
 renderer.xr.addEventListener("sessionend", () => { aktiv = false; start.style.display = "flex"; });
 
-// ---- Licht ----
-// Kühles Himmelslicht von oben, wenig Aufhellung von unten: Schattenseiten bleiben bläulich-dunkel
-scene.add(new THREE.HemisphereLight(0x8fa3c8, 0x3a2a1e, 0.55));
-// Tiefe Abendsonne: ca. 8° über dem Horizont, schräg links vor dir (vom Startpunkt aus sichtbar), warmer Goldton → lange Schatten
-const sun = new THREE.DirectionalLight(0xffb066, 2.6);
-sun.position.set(-193, 98, -673); // knapp links hinter der Hochhauskante → Strahlen fallen an ihr vorbei
-sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04;
-// Himmel: Kuppel mit Farbverlauf (golden am Horizont, oben blau) und sichtbarer Sonnenscheibe
-const himmel = new THREE.Mesh(new THREE.SphereGeometry(3500, 48, 24), new THREE.ShaderMaterial({
-  side: THREE.BackSide, depthWrite: false, fog: false,
-  uniforms: { sonne: { value: sun.position.clone().normalize() } },
-  vertexShader: `varying vec3 r; void main() { r = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-  fragmentShader: `
-    uniform vec3 sonne; varying vec3 r;
-    void main() {
-      vec3 d = normalize(r);
-      float h = max(d.y, 0.0);
-      vec3 oben = vec3(0.30, 0.45, 0.72), mitte = vec3(0.72, 0.66, 0.66), horizont = vec3(0.98, 0.74, 0.48);
-      vec3 c = mix(horizont, mitte, smoothstep(0.0, 0.12, h));
-      c = mix(c, oben, smoothstep(0.10, 0.6, h));
-      float w = max(dot(d, sonne), 0.0);
-      c += vec3(1.0, 0.55, 0.2) * pow(w, 8.0) * 0.35;    // weiter, warmer Schein um die Sonne
-      c += vec3(1.0, 0.75, 0.4) * pow(w, 120.0) * 0.3;   // heller Hof
-      c = mix(c, vec3(1.0, 1.0, 0.96), smoothstep(0.9993, 0.9996, w)); // Sonnenscheibe (ca. 3° groß)
-      if (d.y < 0.0) c = mix(horizont, vec3(0.55, 0.40, 0.30), smoothstep(0.0, -0.2, d.y));
-      gl_FragColor = vec4(pow(c, vec3(2.2)), 1.0); // Farben oben in sRGB gedacht → linear
-    }`,
-}));
-himmel.renderOrder = -1; himmel.frustumCulled = false;
-scene.add(himmel);
-sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-sun.shadow.mapSize.set(4096, 4096);
-Object.assign(sun.shadow.camera, { left: -300, right: 300, top: 300, bottom: -300, far: 1500 });
-scene.add(sun);
+// ---- Abblende: schwarze Kugel um die Kamera (wirkt am Bildschirm und in VR) ----
+const blende = new THREE.Mesh(new THREE.SphereGeometry(0.2, 16, 8),
+  new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 1, side: THREE.BackSide, depthTest: false, depthWrite: false, fog: false }));
+blende.renderOrder = 9999; blende.frustumCulled = false; camera.add(blende);
+let blendeZiel = 1; // beim Start schwarz, wird hell, sobald die Welt steht
 
-// ---- Boden mit Schachbrett-Textur (im Code erzeugt) ----
-function karoTextur(a, b, n) {
-  const c = document.createElement("canvas"); c.width = c.height = 256;
-  const g = c.getContext("2d"), s = 256 / n;
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { g.fillStyle = (x + y) % 2 ? a : b; g.fillRect(x * s, y * s, s, s); }
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t;
-}
-// ---- Holzdielen (im Code erzeugt): Farbbild + Relief für die Fugen ----
-// Eine Kachel = 2,4 m × 2,4 m, Dielen 20 cm breit, 0,8–2,4 m lang
-function holzTexturen() {
-  const N = 1024, KACHEL = 2.4, reihen = 12, h = N / reihen;
-  const farbe = document.createElement("canvas"), relief = document.createElement("canvas");
-  farbe.width = farbe.height = relief.width = relief.height = N;
-  const g = farbe.getContext("2d"), r = relief.getContext("2d");
-  r.fillStyle = "#fff"; r.fillRect(0, 0, N, N);
-  const zufallAus = seed => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const haupt = zufallAus(42);
-  let id = 1;
-  function diele(x, y, len, seed) {
-    const z = zufallAus(seed);
-    g.save(); g.beginPath(); g.rect(x, y, len, h); g.clip();
-    g.fillStyle = `hsl(${24 + z() * 10}, ${40 + z() * 18}%, ${34 + z() * 16}%)`;
-    g.fillRect(x, y, len, h);
-    // Maserung: viele feine, leicht gewellte Linien
-    for (let k = 0; k < 38; k++) {
-      const y0 = y + z() * h, amp = 1 + z() * 4, freq = 0.004 + z() * 0.01, ph = z() * 6.3;
-      g.strokeStyle = z() < .5 ? `rgba(50,25,8,${.06 + z() * .16})` : `rgba(255,220,170,${.04 + z() * .08})`;
-      g.lineWidth = .6 + z() * 1.6; g.beginPath();
-      for (let t = 0; t <= len; t += 8) { const yy = y0 + Math.sin(t * freq + ph) * amp; t ? g.lineTo(x + t, yy) : g.moveTo(x, yy); }
-      g.stroke();
-    }
-    // gelegentlich ein Astloch
-    if (z() < .35) {
-      const ax = x + 20 + z() * Math.max(1, len - 40), ay = y + h * (.3 + z() * .4), ar = 4 + z() * 7;
-      const v = g.createRadialGradient(ax, ay, 0, ax, ay, ar * 2.2);
-      v.addColorStop(0, "rgba(40,18,5,.85)"); v.addColorStop(.45, "rgba(70,35,12,.45)"); v.addColorStop(1, "rgba(70,35,12,0)");
-      g.fillStyle = v; g.beginPath(); g.ellipse(ax, ay, ar * 2.6, ar * 1.1, 0, 0, 7); g.fill();
-    }
-    // Fuge ringsum (dunkel), im Relief als Vertiefung
-    g.strokeStyle = "rgba(25,12,4,.75)"; g.lineWidth = 2; g.strokeRect(x + 1, y + 1, len - 2, h - 2);
-    g.restore();
-    r.strokeStyle = "#000"; r.lineWidth = 3; r.strokeRect(x + 1.5, y + 1.5, len - 3, h - 3);
-  }
-  for (let reihe = 0; reihe < reihen; reihe++) {
-    const y = reihe * h, start = -haupt() * N;
-    let x = start;
-    while (x < start + N) {
-      const len = Math.min((0.8 + haupt() * 1.6) / KACHEL * N, start + N - x), s = id++ * 7919;
-      // nahtlos kacheln: am Rand überstehende Dielen auch auf der anderen Seite zeichnen
-      for (const off of [0, N]) diele(x + off, y, len, s);
-      x += len;
-    }
-  }
-  const tex = c => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = renderer.capabilities.getMaxAnisotropy(); t.repeat.set(3000 / KACHEL, 3000 / KACHEL); return t; };
-  const map = tex(farbe); map.colorSpace = THREE.SRGBColorSpace;
-  return { map, bumpMap: tex(relief) };
-}
-const holz = holzTexturen();
-const boden = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000),
-  new THREE.MeshStandardMaterial({ map: holz.map, bumpMap: holz.bumpMap, bumpScale: 1.5, roughness: .55 }));
-boden.rotation.x = -Math.PI / 2; boden.receiveShadow = true; scene.add(boden);
-
-// ---- Kollisionsobjekte ----
-const kisten = [];
-// ---- Größenvergleich: 1 Einheit = 1 Meter ----
-function schild(text) {
-  const c = document.createElement("canvas"); c.width = 512; c.height = 128;
-  const g = c.getContext("2d"); g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(0, 0, 512, 128);
-  g.fillStyle = "#fff"; g.font = "bold 64px -apple-system, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(text, 256, 66);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t })); s.scale.set(2.4, 0.6, 1); return s;
-}
-function messTextur(meter) {
-  const px = 64, c = document.createElement("canvas"); c.width = 64; c.height = meter * px;
-  const g = c.getContext("2d");
-  for (let i = 0; i < meter; i++) {
-    g.fillStyle = i % 2 ? "#c0392b" : "#f2f2f2"; g.fillRect(0, (meter - 1 - i) * px, 64, px);
-    g.fillStyle = i % 2 ? "#fff" : "#c0392b"; g.font = "bold 30px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
-    g.fillText(String(i + 1), 32, (meter - 1 - i) * px + px / 2);
-  }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
-}
-// 10-m-Turm mit Meterstreifen
-const turm = new THREE.Mesh(new THREE.BoxGeometry(2, 10, 2), new THREE.MeshStandardMaterial({ map: messTextur(10), roughness: .8 }));
-turm.position.set(6, 5, 4); turm.castShadow = turm.receiveShadow = true; scene.add(turm); kisten.push(turm);
-const s10 = schild("10 m"); s10.position.set(6, 10.7, 4); scene.add(s10);
-// Figur in deiner Größe: 1,88 m
-const figur = new THREE.Mesh(new THREE.CapsuleGeometry(0.25, 1.88 - 0.5, 8, 16), new THREE.MeshStandardMaterial({ color: 0x2c3e50 }));
-figur.position.set(3.2, 0.94, 4.5); figur.castShadow = true; scene.add(figur);
-const sF = schild("1,88 m"); sF.position.set(3.2, 2.35, 4.5); scene.add(sF);
-// 1-m-Würfel
-const w1 = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0xf1c40f }));
-w1.position.set(1.4, 0.5, 4.5); w1.castShadow = w1.receiveShadow = true; scene.add(w1); kisten.push(w1);
-const s1 = schild("1 m"); s1.position.set(1.4, 1.5, 4.5); scene.add(s1);
-
-// ---- Hochhaus in den Maßen des Empire State Buildings (stark vereinfacht) ----
-// Grundfläche 129 m × 57 m, Dach 381 m, mit Antenne 443 m. Mitte bei z = -200.
-{
-  const grau = new THREE.MeshStandardMaterial({ color: 0xb8b4aa, roughness: .9 });
-  // [Breite x, Tiefe z, von Höhe, bis Höhe]
-  const stufen = [
-    [129, 57,   0,  25],   // Sockel, Stockwerke 1–5
-    [100, 45,  25,  85],   // bis 21. Stock
-    [ 90, 42,  85, 100],   // bis 25. Stock
-    [ 80, 40, 100, 120],   // bis 30. Stock
-    [ 60, 38, 120, 265],   // Hauptschaft bis 72. Stock
-    [ 45, 32, 265, 300],   // bis 81. Stock
-    [ 38, 28, 300, 320],   // bis 86. Stock (Aussichtsplattform)
-    [ 20, 20, 320, 350],   // Krone
-    [ 10, 10, 350, 381],   // Mast bis zum Dach (102. Stock)
-  ];
-  for (const [w, d, von, bis] of stufen) {
-    const h = bis - von, m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), grau);
-    m.position.set(0, von + h / 2, -200); m.castShadow = m.receiveShadow = true;
-    scene.add(m); kisten.push(m);
-  }
-  // Fensterbänder: dunkle senkrechte Streifen auf allen Seiten jeder Stufe, alle 4 m einer
-  // (ein einziges InstancedMesh, damit es trotz Hunderter Streifen flüssig bleibt)
-  const ABSTAND = 4, BREIT = 1.4, DICK = 0.3;
-  const streifen = [];
-  for (const [w, d, von, bis] of stufen.slice(0, -1)) {
-    const h = bis - von - 2, y = von + 1 + h / 2;
-    for (const [laenge, quer, entlangX] of [[w, d, true], [d, w, false]]) {
-      const n = Math.floor(laenge / ABSTAND);
-      for (let i = 0; i < n; i++) {
-        const t = (i - (n - 1) / 2) * ABSTAND;
-        for (const seite of [-1, 1]) {
-          const aussen = seite * (quer / 2 + DICK / 2 - 0.1);
-          streifen.push(entlangX ? [t, y, aussen, BREIT, h, DICK] : [aussen, y, t, DICK, h, BREIT]);
-        }
-      }
-    }
-  }
-  const fenster = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1),
-    new THREE.MeshStandardMaterial({ color: 0x34404f, roughness: .35, metalness: .3 }), streifen.length);
-  const mx = new THREE.Matrix4();
-  streifen.forEach(([x, y, z, sx, sy, sz], i) => {
-    mx.compose(new THREE.Vector3(x, y, z - 200), new THREE.Quaternion(), new THREE.Vector3(sx, sy, sz));
-    fenster.setMatrixAt(i, mx);
-  });
-  scene.add(fenster);
-  // Brüstung an der Aussichtsplattform (320 m): Glas, 1 m hoch, mit schmalem Metall-Handlauf
-  {
-    const Y = 320, W = 38, D = 28, Z = -200, GLAS = 1.0, SPERRE = 2.5, DICK = 0.05;
-    const glas = new THREE.MeshStandardMaterial({ color: 0xbfe6ff, roughness: .05, metalness: .1,
-      transparent: true, opacity: .18, depthWrite: false, side: THREE.DoubleSide });
-    const metall = new THREE.MeshStandardMaterial({ color: 0x8a9096, roughness: .35, metalness: .8 });
-    const seiten = [ // [Mitte x, Mitte z, Breite, Tiefe] direkt an der Plattformkante
-      [0, Z + D / 2 - DICK / 2, W, DICK], [0, Z - D / 2 + DICK / 2, W, DICK],
-      [W / 2 - DICK / 2, Z, DICK, D], [-W / 2 + DICK / 2, Z, DICK, D],
-    ];
-    for (const [x, z, w, d] of seiten) {
-      const g = new THREE.Mesh(new THREE.BoxGeometry(w, GLAS, d), glas);
-      g.position.set(x, Y + GLAS / 2, z); g.renderOrder = 1; scene.add(g);
-      const r = new THREE.Mesh(new THREE.BoxGeometry(Math.max(w, .06), .05, Math.max(d, .06)), metall);
-      r.position.set(x, Y + GLAS, z); scene.add(r); // Handlauf oben auf dem Glas
-      // unsichtbare Sperre bis 2,5 m, damit man nicht über das niedrige Glas springt
-      const k = new THREE.Mesh(new THREE.BoxGeometry(w, SPERRE, d));
-      k.visible = false; k.position.set(x, Y + SPERRE / 2, z); scene.add(k); kisten.push(k);
-    }
-  }
-  const antenne = new THREE.Mesh(new THREE.CylinderGeometry(.6, 1.5, 62, 8), grau);
-  antenne.position.set(0, 381 + 31, -200); scene.add(antenne);
-  const sE = schild("381 m / 443 m"); sE.scale.set(40, 10, 1); sE.position.set(0, 460, -200); scene.add(sE);
-  const sE2 = schild("Empire State"); sE2.scale.set(24, 6, 1); sE2.position.set(0, 32, -200 + 57 / 2 + 1); scene.add(sE2);
-}
-
-// ---- Dein Kopf als Gaussian Splat (aus Brush), unten neben der 1,88-m-Säule ----
-// Die Datei ist in COLMAP-Koordinaten: nicht in Metern, „oben“ zeigt grob nach -Y.
-// Wir drehen sie aufrecht, das Gesicht Richtung Startplatz (+z), und skalieren auf Lebensgröße.
-const KOPF = {
-  datei: "assets/kopf_fest.ply", // aus kopf.ply: werkzeuge/splat-filtern.mjs, dann splat-deckkraft.mjs (K = 2,5)
-  mitte: new THREE.Vector3(0.0, 0.0, 0.16),      // Kopfmitte in der Datei
-  oben: new THREE.Vector3(-0.176, -0.984, 0.026), // „oben“ in der Datei
-  vorne: new THREE.Vector3(1.32, -0.21, -2.72),   // Richtung, aus der das Gesicht gut aussieht
-  ziel: new THREE.Vector3(-5.5, 1.58, 6),         // so liegen die Augen auf 1,76 m (aus den Splat-Daten)
-  skala: 0.24,                                    // Datei-Einheiten → Meter (zum Nachjustieren)
-};
-// Alle drei Köpfe hängen in einer Gruppe. Ihre Koordinaten sind die alten vom Boden (Reihe bei z = 6, x −7,5 … −3,5);
-// die Gruppe trägt sie auf die rechte (östliche) Seite der Aussichtsplattform (320 m), Gesichter entlang der Seite nach vorn (+z).
-const koepfe = new THREE.Group();
-scene.add(koepfe);
-// Ausrichtung je nachdem, von wo man kommt: von vorn (+z) oder von hinten (−z) um den Turm.
-// Mitte der Reihe bleibt bei (14,5 | 320 | −203); Gruppe = Mitte minus gedrehter alter Bezugspunkt (−5,5 | 0 | 6).
-function koepfeAusrichten(vonHinten) {
-  koepfe.rotation.y = vonHinten ? Math.PI : 0;
-  if (vonHinten) koepfe.position.set(14.5 - 5.5, 320, -203 + 6); else koepfe.position.set(14.5 + 5.5, 320, -203 - 6);
-}
-koepfeAusrichten(false);
-
-// Lage des Kopfs in der Welt (für beide Renderer gleich)
-const kq = new THREE.Quaternion().setFromUnitVectors(KOPF.oben.clone().normalize(), new THREE.Vector3(0, 1, 0));
-{ const v = KOPF.vorne.clone().applyQuaternion(kq); v.y = 0; v.normalize();
-  kq.premultiply(new THREE.Quaternion().setFromUnitVectors(v, new THREE.Vector3(0, 0, 1))); }
-const kpos = KOPF.ziel.clone().sub(KOPF.mitte.clone().multiplyScalar(KOPF.skala).applyQuaternion(kq));
-
-// Renderer 1 (Standard): Spark von World Labs
-let sparkKopf = null, altKopf = null, sparkAn = true;
-import("@sparkjsdev/spark").then(SP => {
-  scene.add(new SP.SparkRenderer({ renderer }));
-  sparkKopf = new SP.SplatMesh({ url: KOPF.datei });
-  sparkKopf.position.copy(kpos); sparkKopf.quaternion.copy(kq); sparkKopf.scale.setScalar(KOPF.skala);
-  sparkKopf.visible = sparkAn && !nurModell;
-  koepfe.add(sparkKopf);
-}).catch(e => console.error("Spark konnte nicht geladen werden:", e));
-
-// Renderer 2 (zum Vergleich, Taste R): GaussianSplats3D, erst beim ersten Umschalten geladen
-function altLaden() {
-  import("@mkkellogg/gaussian-splats-3d").then(GS => {
-    altKopf = new GS.DropInViewer({ sharedMemoryForWorkers: false, gpuAcceleratedSort: false, sphericalHarmonicsDegree: 0 });
-    altKopf.addSplatScene(KOPF.datei, {
-      position: kpos.toArray(), rotation: kq.toArray(), scale: [KOPF.skala, KOPF.skala, KOPF.skala],
-      splatAlphaRemovalThreshold: 5, showLoadingUI: false,
-    }).catch(e => console.error("Kopf-Splat konnte nicht geladen werden:", e));
-    altKopf.visible = !sparkAn && !nurModell;
-    koepfe.add(altKopf);
-  }).catch(e => console.error("Splat-Bibliothek konnte nicht geladen werden:", e));
-}
-// Taste M schaltet um: nur das 3D-Modell (Standard) ↔ alle drei Köpfe mit Schildern
-let nurModell = true;
-function nurModellUmschalten() { nurModell = !nurModell; nurModellAnwenden(); }
-function nurModellAnwenden() {
-  for (const c of koepfe.children) {
-    if (c.userData.modell) continue;
-    if (c === sparkKopf) c.visible = !nurModell && sparkAn;
-    else if (c === altKopf) c.visible = !nurModell && !sparkAn;
-    else c.visible = !nurModell;
-  }
-}
-function rendererWechseln() {
-  if (nurModell) return; // im Nur-Modell-Modus bleibt der Splat aus
-  sparkAn = !sparkAn;
-  if (sparkKopf) sparkKopf.visible = sparkAn;
-  if (altKopf) altKopf.visible = !sparkAn; else if (!sparkAn) altLaden();
-  sSplat.material.map = schild(sparkAn ? "Splat (Spark)" : "Splat (alt)").material.map;
-}
-
-// ---- Vergleich: Pappaufsteller (freigestelltes Frontfoto auf einer Tafel, dreht sich zu dir) ----
-// Foto 683 × 768 px; Kopfbreite im Foto ≈ 0,2 m → ca. 0,7 mm pro Pixel. Kopfmitte liegt etwas über Bildmitte.
-const PG = 1.2; // Pappaufsteller-Vergrößerung
-const pappe = new THREE.Mesh(new THREE.PlaneGeometry(0.48 * PG, 0.54 * PG),
-  new THREE.MeshBasicMaterial({ map: new THREE.TextureLoader().load("assets/kopf_foto_warm.png", t => { t.colorSpace = THREE.SRGBColorSpace; }),
-    transparent: true, alphaTest: 0.1, side: THREE.DoubleSide }));
-pappe.position.set(-7.5, 1.73 - 0.09 * PG, 6); koepfe.add(pappe); // so liegen die Augen auf 1,76 m (gemessen)
-const sPappe = schild("Foto"); sPappe.scale.set(1.2, 0.3, 1); sPappe.position.set(-7.5, 2.3, 6); koepfe.add(sPappe);
-const sSplat = schild("Splat (Spark)"); sSplat.scale.set(1.2, 0.3, 1); sSplat.position.set(-5.5, 2.3, 6); koepfe.add(sSplat);
-
-// ---- Vergleich: 3D-Modell (Photogrammetrie mit Apple Object Capture aus den 200 Scanfotos) ----
-// 25.000 Dreiecke mit Fototextur; Modell steht aufrecht, Gesicht nach +z, Unterkante bei y = 0.
-// Kopf im Modell ca. 0,37 Einheiten breit → Faktor 0,57 ergibt ca. 21 cm Kopfbreite.
-{
-  const tl = new THREE.TextureLoader();
-  const farbe = tl.load("assets/mesh/Texture_warm.png"); farbe.colorSpace = THREE.SRGBColorSpace;
-  new OBJLoader().load("assets/mesh/kopf.obj", obj => {
-    obj.traverse(o => { if (o.isMesh) {
-      // unbeleuchtet: Die Fototextur hat das echte Licht schon „eingebacken“ (wie Foto und Splat);
-      // mit Spiel-Licht und Normal Map wirkte die Haut grau und fleckig
-      o.material = new THREE.MeshBasicMaterial({ map: farbe });
-      o.castShadow = true; } });
-    const SK = 0.57 * 1.2; obj.scale.setScalar(SK);
-    obj.rotation.y = THREE.MathUtils.degToRad(-20); // Nase zeigt im Modell ca. 20° Richtung +x → geradeaus nach +z drehen
-    obj.position.set(-3.5, 1.79 - 0.62 * SK, 6); // Augen auf 1,76 m (gemessen) // Kopfmitte liegt im Modell bei ca. 0,62 Einheiten Höhe
-    obj.userData.modell = true; koepfe.add(obj);
-  }, undefined, e => console.error("3D-Modell konnte nicht geladen werden:", e));
-  const sMesh = schild("3D-Modell"); sMesh.scale.set(1.6, 0.4, 1); sMesh.position.set(-3.5, 2.3, 6); koepfe.add(sMesh);
-}
-
-// ---- Steuerung: Pointer Lock, sonst Ziehen mit der Maus ----
-const start = document.getElementById("start"), kreuz = document.getElementById("kreuz"), hud = document.getElementById("hud");
-let yaw = 0, pitch = 0, aktiv = false, ziehen = false;
+// ---- Spieler, Steuerung ----
+const AUGEN = 1.76; // Augenhöhe bei 1,88 m
+const spieler = new THREE.Vector3(), tempo = new THREE.Vector3();
+let yaw = 0, pitch = 0, aktiv = false, ziehen = false, aufBoden = true;
 const el = renderer.domElement;
 function blick(dx, dy) { yaw -= dx * 0.0022; pitch = Math.max(-1.5, Math.min(1.5, pitch - dy * 0.0022)); }
 start.onclick = () => {
-  start.style.display = "none"; aktiv = true; kreuz.style.display = "block";
+  start.style.display = "none"; aktiv = true; kreuz.style.display = "block"; audioStarten();
   try { const p = el.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
 };
 document.addEventListener("pointerlockchange", () => {
-  if (!document.pointerLockElement && aktiv) { aktiv = false; start.style.display = "flex"; kreuz.style.display = "none"; } // Esc beendet die Maussperre → Pause
+  if (!document.pointerLockElement && aktiv) { aktiv = false; start.style.display = "flex"; kreuz.style.display = "none"; } // Esc → Pause
 });
-document.addEventListener("mousemove", e => {
-  if (!aktiv) return;
-  if (document.pointerLockElement === el || ziehen) blick(e.movementX, e.movementY);
-});
+document.addEventListener("mousemove", e => { if (aktiv && (document.pointerLockElement === el || ziehen)) blick(e.movementX, e.movementY); });
 el.addEventListener("mousedown", () => { ziehen = true; });
 addEventListener("mouseup", () => { ziehen = false; });
-
 const tasten = {};
 addEventListener("keydown", e => {
   tasten[e.code] = true;
-  if (e.code === "Escape") { aktiv = false; start.style.display = "flex"; kreuz.style.display = "none"; }
+  if (e.code === "Escape") { aktiv = false; start.style.display = "flex"; kreuz.style.display = "none"; return; }
+  audioStarten();
+  if (e.repeat) return;
+  if (e.code === "KeyF") { camera.fov = camera.fov > 20 ? 12 : 75; camera.updateProjectionMatrix(); } // Fernglas
+  if (e.code === "KeyN") { sessionStorage.removeItem("spielstand"); location.reload(); }              // Neustart am Startpunkt
+  for (const b of bausteine.values()) { const f = b.ergebnis.tasten && b.ergebnis.tasten[e.code]; if (f) try { f(); } catch (x) { console.error(x); } }
 });
 addEventListener("keyup", e => { tasten[e.code] = false; });
 
-// ---- Bewegung und einfache Physik ----
-const AUGEN = 1.76 /* Augenhöhe bei 1,88 m */, spieler = new THREE.Vector3(), tempo = new THREE.Vector3();
-// O = oben auf die Aussichtsplattform (320 m, Südseite, Blick zum Startplatz), U = unten an den Start
-function nachOben() { spieler.set(0, 320 + AUGEN, -187.5); tempo.set(0, 0, 0); yaw = Math.PI; pitch = -0.3; }
-function nachUnten() { spieler.set(0, AUGEN, 15); tempo.set(0, 0, 0); yaw = 0; pitch = 0; }
-// K = vor die drei Kopf-Varianten (Startpunkt): 4,5 m davor, Blick auf die mittlere (Splat); von links: Foto, Splat, 3D-Modell
-function vorDieKoepfe() { koepfeAusrichten(false); heyGespielt = true; spieler.set(14.5, 320 + AUGEN, -199); tempo.set(0, 0, 0); yaw = 0; pitch = 0; } // oben, 4 m vor den Köpfen
-spieler.set(7, AUGEN, 33); yaw = 0.35; pitch = 0.1; // Start unten mit Weitblick: Portal links, Größenvergleich vor dem Hochhaus, Sonne an der Kante (nach Screenshot)
-addEventListener("keydown", e => { if (e.code === "KeyO") nachOben(); if (e.code === "KeyU") nachUnten(); if (e.code === "KeyK") vorDieKoepfe(); if (e.code === "KeyR") rendererWechseln(); if (e.code === "KeyM") nurModellUmschalten();
-  if (e.code === "KeyF") { camera.fov = camera.fov > 20 ? 12 : 75; camera.updateProjectionMatrix(); } }); // F = Fernglas
-let aufBoden = true;
-const strahl = new THREE.Raycaster();
-const unten = new THREE.Vector3(0, -1, 0);
-function bodenHoehe(p) {
-  strahl.set(new THREE.Vector3(p.x, p.y + 0.5, p.z), unten); strahl.far = 200;
-  const t = strahl.intersectObjects(kisten, false)[0];
-  return t ? Math.max(0, t.point.y) : 0;
-}
+// ---- Kollision: Bausteine melden Hindernisse an; geprüft wird mit ihren Hüllquadern in Weltkoordinaten ----
+const kollider = new Set();
+const huelle = new THREE.Box3(), strahl = new THREE.Raycaster(), unten = new THREE.Vector3(0, -1, 0);
 function stoesst(p) {
-  for (const k of kisten) {
-    const g = k.geometry.parameters, kp = k.position;
-    if (Math.abs(p.x - kp.x) < g.width / 2 + .3 && Math.abs(p.z - kp.z) < g.depth / 2 + .3 &&
-        p.y - AUGEN + .35 < kp.y + g.height / 2 && p.y > kp.y - g.height / 2) return true;
+  for (const k of kollider) {
+    huelle.setFromObject(k);
+    if (p.x > huelle.min.x - .3 && p.x < huelle.max.x + .3 && p.z > huelle.min.z - .3 && p.z < huelle.max.z + .3 &&
+        p.y - AUGEN + .35 < huelle.max.y && p.y > huelle.min.y) return true;
   }
   return false;
 }
-const uhr = new THREE.Clock();
-// ---- Lichtstrahlen (God Rays): Himmelspixel nahe der Sonne radial zur Sonne hin verwischen ----
-// Wo Gebäude, Köpfe oder Säulen die Sonne verdecken, entstehen dunkle Schneisen zwischen hellen Strahlen.
-const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight,
-  { type: THREE.HalfFloatType, samples: 2, depthTexture: new THREE.DepthTexture() });
+function bodenHoehe(p) {
+  strahl.set(new THREE.Vector3(p.x, p.y + 0.5, p.z), unten); strahl.far = 200;
+  const t = strahl.intersectObjects([...kollider], false)[0];
+  return t ? Math.max(0, t.point.y) : 0;
+}
+
+// ---- Ton: der AudioContext gehört dem Kern (Browser erlauben ihn erst nach einem Klick) ----
+let audio = null;
+const audioWartend = [];
+function audioStarten() {
+  if (audio) return;
+  audio = new AudioContext();
+  for (const f of audioWartend.splice(0)) f();
+}
+
+// ---- Lichtstrahlen (God Rays) als Nachbearbeitung; Richtung und Stärke liefert der Licht-Baustein ----
+const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 2, depthTexture: new THREE.DepthTexture() });
 const composer = new EffectComposer(renderer, rt);
 composer.setSize(innerWidth, innerHeight);
 composer.addPass(new RenderPass(scene, camera));
 const strahlen = new ShaderPass({
-  uniforms: { tDiffuse: { value: null }, tTiefe: { value: rt.depthTexture }, sonnePos: { value: new THREE.Vector2() },
-    sicht: { value: 0 }, staerke: { value: 0.4 } },
+  uniforms: { tDiffuse: { value: null }, tTiefe: { value: rt.depthTexture }, sonnePos: { value: new THREE.Vector2() }, sicht: { value: 0 }, staerke: { value: 0.4 } },
   vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
     uniform sampler2D tDiffuse, tTiefe; uniform vec2 sonnePos; uniform float sicht, staerke; varying vec2 vUv;
-    float himmelHell(vec2 uv) {          // nur unverdeckter Himmel leuchtet, je näher an der Sonne desto stärker
+    float himmelHell(vec2 uv) {
       if (texture2D(tTiefe, uv).x < 0.99999) return 0.0;
       float d = distance(uv * vec2(1.6, 1.0), sonnePos * vec2(1.6, 1.0));
       return exp(-d * 6.0);
@@ -449,216 +159,174 @@ const strahlen = new ShaderPass({
 });
 composer.addPass(strahlen);
 composer.addPass(new OutputPass());
-const sonneRichtung = sun.position.clone().normalize(), sp = new THREE.Vector3(), sonnenBlick = new THREE.Vector3();
+const sp = new THREE.Vector3(), sonnenBlick = new THREE.Vector3(), sonneRichtung = new THREE.Vector3();
 function strahlenAktualisieren() {
-  strahlen.uniforms.tTiefe.value = composer.readBuffer.depthTexture; // dort zeichnet der RenderPass hinein
+  const s = geteilt.sonne; // vom Licht-Baustein: { richtung: Vector3, strahlen: Zahl }
+  if (!s) { strahlen.uniforms.sicht.value = 0; return; }
+  sonneRichtung.copy(s.richtung).normalize();
+  strahlen.uniforms.staerke.value = s.strahlen;
+  strahlen.uniforms.tTiefe.value = composer.readBuffer.depthTexture;
   sp.copy(camera.position).addScaledVector(sonneRichtung, 3000).project(camera);
   strahlen.uniforms.sonnePos.value.set(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5);
   camera.getWorldDirection(sonnenBlick);
-  // ausblenden, wenn die Sonne hinter dir oder weit außerhalb des Bildes ist
   const vorn = THREE.MathUtils.smoothstep(sonnenBlick.dot(sonneRichtung), 0.0, 0.35);
   const rand = Math.max(Math.abs(sp.x), Math.abs(sp.y));
   strahlen.uniforms.sicht.value = vorn * (1 - THREE.MathUtils.smoothstep(rand, 1.0, 1.8));
 }
 
-let fps = 0, fpsZahl = 0, fpsStart = performance.now();
-// ---- Portale: Steinbögen mit schimmernder Fläche; wer hindurchgeht, wird woandershin versetzt ----
-const portalZeit = { value: 0 };
-const portale = [];
-function portal(x, y, z, drehung, text) {
-  const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = drehung; scene.add(g);
-  const stein = new THREE.MeshStandardMaterial({ color: 0x8a7f72, roughness: 0.9 });
-  const B = 1.3, H = 2.4; // halbe Durchgangsbreite, Höhe der Pfeiler
-  for (const sx of [-1, 1]) {
-    const pfeiler = new THREE.Mesh(new THREE.BoxGeometry(0.45, H, 0.6), stein);
-    pfeiler.position.set(sx * (B + 0.22), H / 2, 0); pfeiler.castShadow = true; g.add(pfeiler);
-  }
-  const bogen = new THREE.Mesh(new THREE.TorusGeometry(B + 0.22, 0.24, 12, 32, Math.PI), stein);
-  bogen.position.set(0, H, 0); bogen.scale.z = 1.25; bogen.castShadow = true; g.add(bogen);
-  const form = new THREE.Shape(); form.moveTo(-B, 0); form.lineTo(-B, H); form.absarc(0, H, B, Math.PI, 0, true); form.lineTo(B, 0); form.lineTo(-B, 0);
-  g.add(new THREE.Mesh(new THREE.ShapeGeometry(form, 24), new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
-    uniforms: { zeit: portalZeit },
-    vertexShader: `varying vec2 p; void main() { p = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: `uniform float zeit; varying vec2 p;
-      void main() {
-        float w = sin(p.y * 6.0 - zeit * 2.0 + sin(p.x * 4.0 + zeit) * 1.5) * 0.5 + 0.5;
-        float rand = smoothstep(0.0, 0.5, 1.3 - abs(p.x));
-        vec3 c = mix(vec3(0.15, 0.55, 0.9), vec3(0.6, 0.95, 1.0), w);
-        gl_FragColor = vec4(c * (0.35 + 0.35 * w) * (0.5 + 0.5 * rand), 1.0);
-      }`,
-  })));
-  const licht = new THREE.PointLight(0x66ccff, 3, 6); licht.position.set(0, 1.6, 0); g.add(licht);
-  const sp = schild(text); sp.scale.set(1.6, 0.4, 1); sp.position.set(0, H + 1.9, 0); g.add(sp);
-  const p = { g, partner: null, vorher: null }; portale.push(p); return p;
+// ---- Hilfsmittel für Bausteine ----
+function schild(text) {
+  const c = document.createElement("canvas"); c.width = 512; c.height = 128;
+  const g = c.getContext("2d"); g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(0, 0, 512, 128);
+  g.fillStyle = "#fff"; g.font = "bold 64px -apple-system, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(text, 256, 66);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t })); s.scale.set(2.4, 0.6, 1); return s;
 }
-// Die beiden Portale sind wie eine Tür verbunden: wer unten durchgeht, kommt oben an genau derselben Stelle
-// des Bogens heraus, mit derselben Blick- und Laufrichtung (relativ zum Bogen) – und umgekehrt.
-const portalUnten = portal(-13, 0, 6, 0, "Zur Plattform");
-const portalOben = portal(-14.5, 320, -209, 0, "Nach unten"); // oben links; die Köpfe stehen gegenüber → erst halb um den Turm laufen
-portalUnten.partner = portalOben; portalOben.partner = portalUnten;
-const pl = new THREE.Vector3();
-function portalPruefen() {
-  for (const p of portale) {
-    pl.copy(spieler); p.g.worldToLocal(pl);
-    const seite = Math.sign(pl.z);
-    const imBogen = Math.abs(pl.x) < 1.3 && pl.y > -1 && pl.y < 4;
-    if (p.vorher !== null && seite !== p.vorher && imBogen) {
-      const q = p.partner, dreh = q.g.rotation.y - p.g.rotation.y;
-      spieler.copy(q.g.localToWorld(pl.clone()));               // gleiche Stelle im Gegenportal
-      portalKlang();
-      yaw += dreh; tempo.applyAxisAngle(new THREE.Vector3(0, 1, 0), dreh);
-      for (const r of portale) r.vorher = null;
-      q.vorher = seite;                                         // schon „durch“: kein sofortiges Zurückspringen
-      return;
-    }
-    p.vorher = Math.abs(pl.z) < 3 && Math.abs(pl.x) < 4 && Math.abs(pl.y) < 5 ? seite : null;
-  }
-}
+const meldungEl = document.getElementById("meldung"); let meldungTimer = 0;
+function meldung(text) { meldungEl.textContent = text; meldungEl.style.opacity = 1; clearTimeout(meldungTimer); meldungTimer = setTimeout(() => meldungEl.style.opacity = 0, 2500); }
+const geteilt = {};                       // was Bausteine einander (und dem Kern) mitteilen, z. B. die Sonne
+const zustaende = {};                     // Zustand je Baustein, übersteht Austausch und Reload
+const kamWelt = new THREE.Vector3();
 
-// ---- Klang: unten mystische Klänge, oben Wind (alles im Browser erzeugt), mit der Höhe übergeblendet ----
-// Startet beim ersten Klick (Browser erlauben Ton erst nach einer Nutzeraktion).
-let wind = null;
-function windStarten() {
-  if (wind) return;
-  const ctx = new AudioContext();
-  const len = ctx.sampleRate * 4, buf = ctx.createBuffer(2, len, ctx.sampleRate);
-  for (let k = 0; k < 2; k++) { // braunes Rauschen: tiefes, weiches Rauschen wie Wind
-    const d = buf.getChannelData(k); let last = 0;
-    for (let i = 0; i < len; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; d[i] = last * 3.5; }
-  }
-  const quelle = ctx.createBufferSource(); quelle.buffer = buf; quelle.loop = true;
-  const filter = ctx.createBiquadFilter(); filter.type = "bandpass"; filter.frequency.value = 400; filter.Q.value = 0.7;
-  const laut = ctx.createGain(); laut.gain.value = 0;
-  quelle.connect(filter).connect(laut).connect(ctx.destination); quelle.start();
-  // Mystische Klänge für unten: schwebender Akkord (D-Moll mit None), langsam atmend, leise Glocken mit Echo,
-  // dazu aus dem Klanglabor: fremde Töne, tiefes Grollen und Höhlenhall
-  const mystik = ctx.createGain(); mystik.gain.value = 0;
-  const hall = ctx.createDelay(2); hall.delayTime.value = 0.45;
-  const rueck = ctx.createGain(); rueck.gain.value = 0.55;
-  const hallFilter = ctx.createBiquadFilter(); hallFilter.type = "lowpass"; hallFilter.frequency.value = 1800;
-  hall.connect(hallFilter).connect(rueck).connect(hall); hallFilter.connect(mystik);
-  mystik.connect(ctx.destination);
-  // Höhlenhall (aus dem Klanglabor): langer, dunkler Nachhall aus erzeugtem Impuls (6 s)
-  const hoehle = ctx.createConvolver();
-  { const n = ctx.sampleRate * 6, ib = ctx.createBuffer(2, n, ctx.sampleRate);
-    for (let k = 0; k < 2; k++) { const d = ib.getChannelData(k); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3); }
-    hoehle.buffer = ib; }
-  const hoehleFilter = ctx.createBiquadFilter(); hoehleFilter.type = "lowpass"; hoehleFilter.frequency.value = 1200;
-  const hoehleLaut = ctx.createGain(); hoehleLaut.gain.value = 1.4;
-  hoehle.connect(hoehleFilter).connect(hoehleLaut).connect(mystik);
-  const hoehleHalb = ctx.createGain(); hoehleHalb.gain.value = 0.5; hoehleHalb.connect(hoehle);
-  const weich = ctx.createBiquadFilter(); weich.type = "lowpass"; weich.frequency.value = 900; weich.connect(mystik); weich.connect(hall); weich.connect(hoehleHalb);
-  // Fremder Ton im Akkord (Tritonus Gis): schwillt alle 30–60 s langsam an und wieder ab
-  const fremdO = ctx.createOscillator(); fremdO.type = "triangle"; fremdO.frequency.value = 207.65;
-  const fremdG = ctx.createGain(); fremdG.gain.value = 0; fremdO.connect(fremdG).connect(weich); fremdO.start();
-  (function fremdAnschwellen() {
-    if (ctx.state === "running") { const t = ctx.currentTime;
-      fremdG.gain.cancelScheduledValues(t); fremdG.gain.setValueAtTime(0, t);
-      fremdG.gain.linearRampToValueAtTime(0.03, t + 5); fremdG.gain.linearRampToValueAtTime(0, t + 11); }
-    setTimeout(fremdAnschwellen, 30000 + Math.random() * 30000);
-  })();
-  // Tiefes Grollen: tiefpassgefiltertes Rauschen, langsam atmend, dazu ein sehr tiefes D (37 Hz)
-  { const n = ctx.sampleRate * 4, rb = ctx.createBuffer(1, n, ctx.sampleRate), d = rb.getChannelData(0); let last = 0;
-    for (let i = 0; i < n; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; d[i] = last * 3.5; }
-    const r = ctx.createBufferSource(); r.buffer = rb; r.loop = true;
-    const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 70;
-    const g = ctx.createGain(); g.gain.value = 0.5;
-    const lfo = ctx.createOscillator(); lfo.frequency.value = 0.07; const lg = ctx.createGain(); lg.gain.value = 0.35; lfo.connect(lg).connect(g.gain);
-    r.connect(lp).connect(g).connect(mystik); r.start(); lfo.start();
-    const sub = ctx.createOscillator(); sub.frequency.value = 36.71; const sg = ctx.createGain(); sg.gain.value = 0.12;
-    sub.connect(sg).connect(mystik); sub.start(); }
-  [73.42, 110.0, 146.83, 174.61, 164.81 * 2].forEach((f, i) => {        // D2, A2, D3, F3, E4
-    for (const verstimmt of [-0.4, 0.4]) {                                  // zwei leicht verstimmte Stimmen → Schweben
-      const o = ctx.createOscillator(); o.type = i < 2 ? "sine" : "triangle"; o.frequency.value = f + verstimmt;
-      const g = ctx.createGain(); g.gain.value = 0.025;
-      const lfo = ctx.createOscillator(); lfo.frequency.value = 0.04 + i * 0.023; // jede Stimme atmet in eigenem Tempo
-      const lfoG = ctx.createGain(); lfoG.gain.value = 0.02; lfo.connect(lfoG).connect(g.gain);
-      o.connect(g).connect(weich); o.start(); lfo.start();
-    }
+// =====================================================================================================
+// BAUSTEINE: welt/<name>.js exportiert   export default function aufbauen(w) { …; return { update, werte, tasten, hilfe, abbauen } }
+// Alles, was ein Baustein in w.gruppe hängt, mit w.kollision() anmeldet, mit w.timeout() plant oder in w.ausgang()
+// abspielt, räumt der Kern beim Austausch selbst weg.
+// =====================================================================================================
+const bausteine = new Map();
+function neuerBaustein(name) {
+  const b = { name, gruppe: new THREE.Group(), kollider: new Set(), timer: new Set(), ausgang: null, ergebnis: {}, weg: false };
+  b.gruppe.name = name;
+  const w = b.w = {
+    THREE, scene, renderer, camera, AUGEN, schild, geteilt, spieler, kamWelt, gruppe: b.gruppe,
+    zustand: (zustaende[name] ??= {}),
+    get yaw() { return yaw; },
+    kollision(m) { b.kollider.add(m); if (!b.weg) kollider.add(m); return m; },
+    timeout(f, ms) { const id = setTimeout(() => { b.timer.delete(id); if (!b.weg) f(); }, ms); b.timer.add(id); return id; },
+    audio: () => audio,
+    wennAudio(f) { if (audio) f(audio); else audioWartend.push(() => { if (!b.weg) f(audio); }); },
+    ausgang() { if (!b.ausgang && audio) { b.ausgang = audio.createGain(); b.ausgang.connect(audio.destination); } return b.ausgang; },
+    teleport(p, y, pt) { spieler.copy(p); tempo.set(0, 0, 0); if (y !== undefined) yaw = y; if (pt !== undefined) pitch = pt; },
+    drehen(d) { yaw += d; tempo.applyAxisAngle(new THREE.Vector3(0, 1, 0), d); },
+    werte: () => werteJetzt[name] || {},
+  };
+  return b;
+}
+function bausteinAbbauen(b) {
+  b.weg = true;
+  try { b.ergebnis.abbauen && b.ergebnis.abbauen(); } catch (e) { console.error(e); }
+  for (const id of b.timer) clearTimeout(id);
+  for (const k of b.kollider) kollider.delete(k);
+  if (b.ausgang) { const a = b.ausgang; a.gain.setTargetAtTime(0, audio.currentTime, 0.15); setTimeout(() => a.disconnect(), 800); }
+  scene.remove(b.gruppe);
+  b.gruppe.traverse(o => {
+    if (o.geometry) o.geometry.dispose();
+    for (const m of [].concat(o.material || [])) { for (const v of Object.values(m)) if (v && v.isTexture) v.dispose(); m.dispose(); }
   });
-  const toene = [293.66, 349.23, 392.0, 440.0, 523.25, 587.33, 698.46];   // D-Moll-Pentatonik, höhere Lage
-  const fremdToene = [311.13, 415.30, 622.25];                            // Es, Gis, Es – schief zu D-Moll
-  (function glocke() {
-    if (ctx.state !== "running") { setTimeout(glocke, 1000); return; } // angehalten: keine Glocken aufstauen
-    const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime;
-    const satz = Math.random() < 0.35 ? fremdToene : toene;                  // gut ein Drittel der Glocken klingt fremd
-    o.type = "sine"; o.frequency.value = satz[Math.floor(Math.random() * satz.length)];
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.06, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 4);
-    o.connect(g); g.connect(mystik); g.connect(hall); g.connect(hoehle); o.start(t); o.stop(t + 4.1);
-    setTimeout(glocke, 2500 + Math.random() * 6000);
-  })();
-  wind = { ctx, filter, laut, mystik };
 }
-addEventListener("pointerdown", windStarten);
-addEventListener("keydown", e => { if (e.code !== "Escape") windStarten(); });
-// Portal-Klang: ein einzelner, sehr tiefer Glockenschlag (wie eine große Kirchenglocke, Ton D)
-// Glocken klingen „unharmonisch“: Teiltöne bei 0,5 · 1 · 1,19 · 1,5 · 2 · 2,5 · 3 des Schlagtons, hohe klingen schneller ab.
-function portalKlang() {
-  if (!wind || wind.ctx.state !== "running") return;
-  const ctx = wind.ctx, t = ctx.currentTime, grund = 73.42; // D2
-  const summe = ctx.createGain(); summe.gain.value = 0.9;
-  const weich = ctx.createBiquadFilter(); weich.type = "lowpass"; weich.frequency.value = 1400;
-  summe.connect(weich).connect(ctx.destination);
-  [[0.5, 0.30, 9], [1, 0.32, 7], [1.19, 0.16, 5], [1.5, 0.10, 4], [2, 0.14, 3.5], [2.5, 0.06, 2.5], [3, 0.05, 2], [4.2, 0.03, 1.2]]
-    .forEach(([v, laut, dauer]) => {
-      dauer *= 1.6;                                                     // länger ausklingen lassen (Brummton ca. 14 s)
-      for (const schweben of [-0.15, 0.15]) {                          // zwei leicht verstimmte Stimmen → Schwebung wie bei echten Glocken
-        const o = ctx.createOscillator(), g = ctx.createGain();
-        o.type = "sine"; o.frequency.value = grund * v * 2 + schweben;  // Schlagton D3, Brummton D2
-        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(laut / 2, t + 0.008);
-        g.gain.exponentialRampToValueAtTime(0.0001, t + dauer);
-        o.connect(g).connect(summe); o.start(t); o.stop(t + dauer + 0.1);
-      }
-    });
+async function bausteinLaden(name, version) {
+  let modul;
+  try { modul = await import(`./welt/${name}.js?v=${version}`); }
+  catch (e) { console.error(e); meldung(`Fehler in ${name}.js – alte Fassung bleibt`); return false; }
+  const alt = bausteine.get(name), b = neuerBaustein(name);
+  try { b.ergebnis = (await modul.default(b.w)) || {}; }
+  catch (e) { console.error(e); bausteinAbbauen(b); meldung(`Fehler in ${name}.js – alte Fassung bleibt`); return false; }
+  if (alt) bausteinAbbauen(alt);
+  scene.add(b.gruppe); bausteine.set(name, b);
+  werteAnwenden(b);
+  hilfeAktualisieren();
+  return true;
 }
-// ---- „Hey“: deine Stimme, einmal pro Besuch oben, kurz bevor man um die Ecke zur rechten Seite biegt ----
-// Datei: assets/hey.m4a (ersatzweise .mp3 oder .wav). Fehlt sie, passiert einfach nichts.
-let heyPuffer = null, heyGespielt = false;
-function heyLaden() {
-  if (heyPuffer !== null || !wind) return;
-  heyPuffer = false; // „wird geladen“
-  (async () => {
-    for (const endung of ["m4a", "mp3", "wav"]) {
-      try {
-        const r = await fetch("assets/hey." + endung); if (!r.ok) continue;
-        heyPuffer = await wind.ctx.decodeAudioData(await r.arrayBuffer()); return;
-      } catch (e) {}
-    }
-  })();
-}
-function heyPruefen() {
-  if (!wind) return; heyLaden();
-  const oben = spieler.y > 300;
-  if (!oben) { heyGespielt = false; return; }               // nach unten gegangen: beim nächsten Besuch wieder
-  if (heyGespielt || wind.ctx.state !== "running") return;
-  // kurz vor der Ecke zur rechten Seite, vorne (z > −192) oder hinten (z < −208) herum → beim Abbiegen hört man es
-  const vorn = spieler.z > -192, hinten = spieler.z < -208;
-  if (spieler.x < 6 || !(vorn || hinten)) return;
-  heyGespielt = true;
-  koepfeAusrichten(hinten);                                  // Köpfe schauen dir entgegen, egal von welcher Seite
-  if (!heyPuffer) return;
-  const q = wind.ctx.createBufferSource(); q.buffer = heyPuffer;
-  const g = wind.ctx.createGain(); g.gain.value = 1.2;
-  q.connect(g).connect(wind.ctx.destination); q.start();
-}
-function windAktualisieren(t) {
-  if (!wind) return;
-  // Solange „Klicken zum Spielen“ zu sehen ist, schweigt alles
-  const pause = getComputedStyle(start).display !== "none" && !renderer.xr.isPresenting;
-  if (pause && wind.ctx.state === "running") wind.ctx.suspend();
-  if (!pause && wind.ctx.state === "suspended") wind.ctx.resume();
-  const hoehe = spieler.y - AUGEN;
-  const oben = THREE.MathUtils.smoothstep(hoehe, 30, 300);               // am Boden still, ab 30 m langsam lauter, oben voll
-  const boe = 0.55 + 0.25 * Math.sin(t * 0.37) + 0.2 * Math.sin(t * 1.13 + 1.7) * Math.sin(t * 0.21); // langsame Böen
-  wind.laut.gain.setTargetAtTime(0.5 * oben * boe, wind.ctx.currentTime, 0.3);
-  wind.mystik.gain.setTargetAtTime(0.9 * (1 - oben), wind.ctx.currentTime, 0.5); // unten mystisch, nach oben ausgeblendet
-  wind.filter.frequency.setTargetAtTime(250 + 500 * boe * (0.4 + oben), wind.ctx.currentTime, 0.3); // Böen pfeifen heller
+function hilfeAktualisieren() {
+  const teile = ["F: Fernglas"];
+  for (const b of bausteine.values()) if (b.ergebnis.hilfe) teile.push(b.ergebnis.hilfe);
+  teile.push("N: Neustart", "Esc: Maus freigeben");
+  document.getElementById("hilfe").textContent = teile.join(" · ");
 }
 
-nurModellAnwenden(); // Start: nur das 3D-Modell sichtbar
-// Controller: linker Stick laufen (in Blickrichtung), Abzug links = rennen; rechter Stick links/rechts = 30°-Drehung; A = springen
-const vrBlick = new THREE.Vector3(), kamWelt = new THREE.Vector3();
+// ---- Werte (szene.json): ändern sich Zahlen, gleiten Dinge in 0,6 s an den neuen Platz ----
+// Für jeden Baustein: position [x,y,z], drehung (Grad), skala – dazu eigene Werte, die er in werte(w) übernimmt.
+let werteAlt = {}, werteZiel = {}, werteJetzt = {}, werteT = 1;
+function mischen(a, b, t) {
+  if (typeof b === "number") return typeof a === "number" ? a + (b - a) * t : b;
+  if (Array.isArray(b)) return b.map((x, i) => mischen(Array.isArray(a) ? a[i] : undefined, x, t));
+  if (b && typeof b === "object") { const r = {}; for (const k in b) r[k] = mischen(a ? a[k] : undefined, b[k], t); return r; }
+  return b;
+}
+function werteAnwenden(b) {
+  const v = werteJetzt[b.name] || {};
+  if (v.position) b.gruppe.position.fromArray(v.position); else b.gruppe.position.set(0, 0, 0);
+  b.gruppe.rotation.y = THREE.MathUtils.degToRad(v.drehung || 0);
+  b.gruppe.scale.setScalar(v.skala ?? 1);
+  try { b.ergebnis.werte && b.ergebnis.werte(v); } catch (e) { console.error(e); }
+}
+function werteSetzen(neu, sofort) {
+  werteAlt = sofort ? neu : werteJetzt; werteZiel = neu; werteT = sofort ? 1 : 0;
+  if (sofort) { werteJetzt = neu; for (const b of bausteine.values()) werteAnwenden(b); }
+}
+function werteSchritt(dt) {
+  if (werteT >= 1) return;
+  werteT = Math.min(1, werteT + dt / 0.6);
+  const e = werteT * werteT * (3 - 2 * werteT);
+  werteJetzt = mischen(werteAlt, werteZiel, e);
+  for (const b of bausteine.values()) werteAnwenden(b);
+}
+
+// ---- Nachladen: stand.json listet Kern, Werte und Bausteine mit Prüfsumme; jede Sekunde nachsehen ----
+let stand = null;
+const SPEICHER = "spielstand";
+function spielstandSichern() {
+  sessionStorage.setItem(SPEICHER, JSON.stringify({ spieler: spieler.toArray(), tempo: tempo.toArray(), yaw, pitch, fov: camera.fov, zustaende }));
+}
+function spielstandLaden() {
+  try { return JSON.parse(sessionStorage.getItem(SPEICHER) || "null"); } catch (e) { return null; }
+}
+async function standHolen() {
+  const r = await fetch(`stand.json?t=${Date.now()}`, { cache: "no-store" });
+  if (!r.ok) throw new Error("stand.json fehlt");
+  return r.json();
+}
+async function szeneHolen(v) { return (await fetch(`szene.json?v=${v}`, { cache: "no-store" })).json(); }
+let reloadLaeuft = false;
+async function nachsehen() {
+  let neu;
+  try { neu = await standHolen(); } catch (e) { return; }
+  if (neu.kern !== stand.kern) { // Fundament geändert → abblenden, Stand sichern, neu laden
+    if (reloadLaeuft) return; reloadLaeuft = true;
+    // neue Adresse mit Prüfsumme: so liefern weder Browser noch GitHub-Zwischenspeicher die alte Seite aus;
+    // wurde genau dieser Stand schon einmal angefordert und kam trotzdem die alte Seite, nicht endlos neu laden
+    if (sessionStorage.getItem("kernVersuch") === neu.kern) { reloadLaeuft = false; return; }
+    sessionStorage.setItem("kernVersuch", neu.kern);
+    spielstandSichern(); blendeZiel = 1; setTimeout(() => location.replace(location.pathname + "?k=" + neu.kern), 350); return;
+  }
+  if (neu.szene !== stand.szene) { try { werteSetzen(await szeneHolen(neu.szene), false); meldung("Werte übernommen"); } catch (e) { console.error(e); } }
+  for (const [name, v] of Object.entries(neu.welt)) {
+    if (stand.welt[name] !== v && await bausteinLaden(name, v)) meldung(`${name} ausgetauscht`);
+  }
+  for (const name of Object.keys(stand.welt)) if (!(name in neu.welt) && bausteine.has(name)) { bausteinAbbauen(bausteine.get(name)); bausteine.delete(name); hilfeAktualisieren(); }
+  stand = neu;
+}
+async function welstarten() {
+  stand = await standHolen();
+  const gespeichert = spielstandLaden();
+  if (gespeichert) Object.assign(zustaende, gespeichert.zustaende || {});
+  werteSetzen(await szeneHolen(stand.szene), true);
+  await Promise.all(Object.entries(stand.welt).map(([name, v]) => bausteinLaden(name, v)));
+  if (gespeichert) {
+    spieler.fromArray(gespeichert.spieler); tempo.fromArray(gespeichert.tempo); yaw = gespeichert.yaw; pitch = gespeichert.pitch;
+    if (gespeichert.fov) { camera.fov = gespeichert.fov; camera.updateProjectionMatrix(); }
+  } else {
+    const s = werteJetzt.start || {};
+    spieler.fromArray(s.position || [0, 0, 10]); spieler.y += AUGEN;
+    [yaw, pitch] = s.blick || [0, 0];
+  }
+  blendeZiel = 0;
+  setInterval(nachsehen, 1000);
+  addEventListener("pagehide", spielstandSichern); // auch ein Reload von Hand behält die Position (N = Neustart)
+}
+
+// ---- Controller: linker Stick laufen (in Blickrichtung), Abzug links = rennen; rechter Stick = 30°-Drehung; A = springen ----
+const vrBlick = new THREE.Vector3();
 let drehBereit = true;
 function vrSteuerung(dt) {
   const sitzung = renderer.xr.getSession(); if (!sitzung) return;
@@ -668,10 +336,7 @@ function vrSteuerung(dt) {
     if (q.handedness === "left" && Math.hypot(x, y) > 0.15) {
       camera.getWorldDirection(vrBlick); vrBlick.y = 0; vrBlick.normalize();
       const v = (gp.buttons[0] && gp.buttons[0].pressed ? 10 : 3.5) * dt;
-      const dx = (vrBlick.x * -y + -vrBlick.z * x) * v, dz = (vrBlick.z * -y + vrBlick.x * x) * v;
-      const n = spieler.clone(); n.x += dx; if (stoesst(n)) n.x = spieler.x;
-      n.z += dz; if (stoesst(n)) n.z = spieler.z;
-      spieler.x = n.x; spieler.z = n.z;
+      bewegen((vrBlick.x * -y + -vrBlick.z * x) * v, (vrBlick.z * -y + vrBlick.x * x) * v);
     }
     if (q.handedness === "right") {
       if (Math.abs(x) > 0.7 && drehBereit) { yaw -= Math.sign(x) * Math.PI / 6; drehBereit = false; }
@@ -680,39 +345,54 @@ function vrSteuerung(dt) {
     }
   }
 }
+function bewegen(dx, dz) {
+  const n = spieler.clone(); n.x += dx; if (stoesst(n)) n.x = spieler.x;
+  n.z += dz; if (stoesst(n)) n.z = spieler.z;
+  spieler.x = n.x; spieler.z = n.z;
+}
 
+// ---- Spielschleife ----
+const uhr = new THREE.Clock();
+let fps = 0, fpsZahl = 0, fpsStart = performance.now();
 function schritt() {
-  const dt = Math.min(uhr.getDelta(), 0.05);
+  const dt = Math.min(uhr.getDelta(), 0.05), t = uhr.elapsedTime;
   const vr = renderer.xr.isPresenting;
   if (vr) vrSteuerung(dt);
   else if (aktiv) {
     const v = (tasten.ShiftLeft || tasten.ShiftRight) ? 12 : 6;
     const vor = (tasten.KeyW ? 1 : 0) - (tasten.KeyS ? 1 : 0), seit = (tasten.KeyD ? 1 : 0) - (tasten.KeyA ? 1 : 0);
     const sx = Math.sin(yaw), cz = Math.cos(yaw);
-    const dx = (-sx * vor + cz * seit) * v * dt, dz = (-cz * vor - sx * seit) * v * dt;
-    const n = spieler.clone(); n.x += dx; if (stoesst(n)) n.x = spieler.x;
-    n.z += dz; if (stoesst(n)) n.z = spieler.z;
-    spieler.x = n.x; spieler.z = n.z;
+    bewegen((-sx * vor + cz * seit) * v * dt, (-cz * vor - sx * seit) * v * dt);
     if (tasten.Space && aufBoden) { tempo.y = 8; aufBoden = false; }
   }
   tempo.y -= 22 * dt;
   spieler.y += tempo.y * dt;
   const b = bodenHoehe(spieler) + AUGEN;
   if (spieler.y <= b) { spieler.y = b; tempo.y = 0; aufBoden = true; }
-  portalPruefen(); portalZeit.value = uhr.elapsedTime; windAktualisieren(uhr.elapsedTime); heyPruefen();
-  if (vr) { rig.position.set(spieler.x, spieler.y - AUGEN, spieler.z); rig.rotation.set(0, yaw, 0); } // Brille liefert Kopfhöhe und Blick
+  // Ton anhalten, solange „Klicken zum Spielen“ zu sehen ist
+  if (audio) {
+    const pause = start.style.display !== "none" && !vr;
+    if (pause && audio.state === "running") audio.suspend();
+    if (!pause && audio.state === "suspended") audio.resume();
+  }
+  if (vr) { rig.position.set(spieler.x, spieler.y - AUGEN, spieler.z); rig.rotation.set(0, yaw, 0); }
   else { rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0); camera.position.copy(spieler); camera.rotation.set(pitch, yaw, 0, "YXZ"); }
+  rig.updateMatrixWorld(true);
   camera.getWorldPosition(kamWelt);
+  werteSchritt(dt);
+  for (const bs of bausteine.values()) if (bs.ergebnis.update) try { bs.ergebnis.update(dt, t); } catch (e) { console.error(e); }
+  blende.material.opacity += (blendeZiel - blende.material.opacity) * Math.min(1, dt * 8);
+  blende.visible = blende.material.opacity > 0.01;
   fpsZahl++; const jetzt = performance.now(); if (jetzt - fpsStart > 1000) { fps = fpsZahl * 1000 / (jetzt - fpsStart); fpsZahl = 0; fpsStart = jetzt; }
   hud.textContent = `Position ${spieler.x.toFixed(0)} / ${spieler.z.toFixed(0)} · Höhe ${(spieler.y - AUGEN).toFixed(1)} m · ${fps.toFixed(0)} Bilder/s`;
-  const kl = koepfe.worldToLocal(kamWelt.clone());
-  pappe.rotation.y = Math.atan2(kl.x - pappe.position.x, kl.z - pappe.position.z);
-  himmel.position.copy(kamWelt);
-  if (vr) renderer.render(scene, camera);          // in VR ohne Lichtstrahlen-Nachbearbeitung (geht dort nicht und kostet zu viel)
+  if (vr) renderer.render(scene, camera); // in VR ohne Lichtstrahlen (geht dort nicht und kostet zu viel)
   else { strahlenAktualisieren(); composer.render(); }
 }
 renderer.setAnimationLoop(schritt);
 addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); });
+welstarten().catch(e => { console.error(e); meldung("Welt konnte nicht geladen werden"); blendeZiel = 0; });
+// zum Testen von außen
+window.spiel = { spieler, bausteine, geteilt, get werte() { return werteJetzt; } };
 </script>
 </body>
 </html>
