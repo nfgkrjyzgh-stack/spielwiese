@@ -1,5 +1,6 @@
 // Baustein Licht: Himmelslicht, tiefe Abendsonne, Himmelskuppel mit Sonnenscheibe, Nebel.
-// Werte (szene.json → licht): nebel, sonne [x,y,z], sonnenStaerke, himmelslicht, strahlen
+// Werte (szene.json → licht): nebel, sonne [x,y,z], sonnenStaerke, himmelslicht, strahlen,
+// schattenAufloesung (Pixel, z. B. 4096), schattenBereich (halbe Kantenlänge in m)
 export default function aufbauen(w) {
   const { THREE, scene, gruppe } = w;
   scene.background = new THREE.Color(0xf0bb85);
@@ -33,6 +34,7 @@ export default function aufbauen(w) {
   }));
   himmel.renderOrder = -1; himmel.frustumCulled = false; gruppe.add(himmel);
   w.geteilt.sonne = { richtung: sun.position, strahlen: 0.4 };
+  let schattenWunsch = 4096, schattenRuhig = 1;
   return {
     werte(v) {
       if (v.nebel !== undefined) scene.fog.density = v.nebel;
@@ -40,8 +42,23 @@ export default function aufbauen(w) {
       if (v.sonnenStaerke !== undefined) sun.intensity = v.sonnenStaerke;
       if (v.himmelslicht !== undefined) hemi.intensity = v.himmelslicht;
       if (v.strahlen !== undefined) w.geteilt.sonne.strahlen = v.strahlen;
+      if (v.schattenAufloesung && v.schattenAufloesung !== schattenWunsch) { schattenWunsch = v.schattenAufloesung; schattenRuhig = 0; }
+      if (v.schattenBereich && v.schattenBereich !== sun.shadow.camera.right) { // halbe Kantenlänge des Schattenfelds in m
+        const r = v.schattenBereich; Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r });
+        sun.shadow.camera.updateProjectionMatrix();
+      }
     },
-    update() { himmel.position.copy(w.kamWelt).sub(gruppe.position); },
+    update(dt) {
+      himmel.position.copy(w.kamWelt).sub(gruppe.position);
+      // Schattenkarte erst neu anlegen, wenn der Wert 0,3 s stillsteht (nicht bei jedem Gleit-Bild)
+      if (schattenRuhig < 0.3 && (schattenRuhig += dt) >= 0.3) {
+        const n = Math.round(schattenWunsch);
+        if (n > 0 && n !== sun.shadow.mapSize.x) {
+          sun.shadow.mapSize.set(n, n);
+          if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+        }
+      }
+    },
     abbauen() { if (w.geteilt.sonne && w.geteilt.sonne.richtung === sun.position) delete w.geteilt.sonne; },
   };
 }

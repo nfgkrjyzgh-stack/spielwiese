@@ -40,7 +40,6 @@ Umsehen: Maus (oder mit gedrückter Maustaste ziehen)<br>
 import * as THREE from "three";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
-import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { VRButton } from "three/addons/webxr/VRButton.js";
 
@@ -80,7 +79,7 @@ let blendeZiel = 1; // beim Start schwarz, wird hell, sobald die Welt steht
 // ---- Spieler, Steuerung ----
 const AUGEN = 1.76; // Augenhöhe bei 1,88 m
 const spieler = new THREE.Vector3(), tempo = new THREE.Vector3();
-let yaw = 0, pitch = 0, aktiv = false, ziehen = false, aufBoden = true;
+let yaw = 0, pitch = 0, aktiv = false, ziehen = false, aufBoden = true, fernglas = false;
 const el = renderer.domElement;
 function blick(dx, dy) { yaw -= dx * 0.0022; pitch = Math.max(-1.5, Math.min(1.5, pitch - dy * 0.0022)); }
 start.onclick = () => {
@@ -99,8 +98,8 @@ addEventListener("keydown", e => {
   if (e.code === "Escape") { aktiv = false; start.style.display = "flex"; kreuz.style.display = "none"; return; }
   audioStarten();
   if (e.repeat) return;
-  if (e.code === "KeyF") { camera.fov = camera.fov > 20 ? 12 : 75; camera.updateProjectionMatrix(); } // Fernglas
-  if (e.code === "KeyN") { sessionStorage.removeItem("spielstand"); location.reload(); }              // Neustart am Startpunkt
+  if (e.code === "KeyF") fernglas = !fernglas; // Fernglas
+  if (e.code === "KeyN") { neustart = true; sessionStorage.removeItem(SPEICHER); location.reload(); } // Neustart am Startpunkt
   for (const b of bausteine.values()) { const f = b.ergebnis.tasten && b.ergebnis.tasten[e.code]; if (f) try { f(); } catch (x) { console.error(x); } }
 });
 addEventListener("keyup", e => { tasten[e.code] = false; });
@@ -131,47 +130,19 @@ function audioStarten() {
   for (const f of audioWartend.splice(0)) f();
 }
 
-// ---- Lichtstrahlen (God Rays) als Nachbearbeitung; Richtung und Stärke liefert der Licht-Baustein ----
+// ---- Nachbearbeitung: Gerüst (Bild → Effekte der Bausteine → Ausgabe). Effekte selbst stecken in Bausteinen. ----
 const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 2, depthTexture: new THREE.DepthTexture() });
 const composer = new EffectComposer(renderer, rt);
 composer.setSize(innerWidth, innerHeight);
 composer.addPass(new RenderPass(scene, camera));
-const strahlen = new ShaderPass({
-  uniforms: { tDiffuse: { value: null }, tTiefe: { value: rt.depthTexture }, sonnePos: { value: new THREE.Vector2() }, sicht: { value: 0 }, staerke: { value: 0.4 } },
-  vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-  fragmentShader: `
-    uniform sampler2D tDiffuse, tTiefe; uniform vec2 sonnePos; uniform float sicht, staerke; varying vec2 vUv;
-    float himmelHell(vec2 uv) {
-      if (texture2D(tTiefe, uv).x < 0.99999) return 0.0;
-      float d = distance(uv * vec2(1.6, 1.0), sonnePos * vec2(1.6, 1.0));
-      return exp(-d * 6.0);
-    }
-    void main() {
-      vec3 farbe = texture2D(tDiffuse, vUv).rgb;
-      if (sicht <= 0.0) { gl_FragColor = vec4(farbe, 1.0); return; }
-      vec2 schrittV = (vUv - sonnePos) / 24.0;
-      float zufall = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
-      vec2 uv = vUv - schrittV * zufall; float licht = 0.0, gewicht = 1.0;
-      for (int i = 0; i < 24; i++) { uv -= schrittV; licht += himmelHell(uv) * gewicht; gewicht *= 0.91; }
-      licht /= 24.0;
-      gl_FragColor = vec4(farbe + vec3(1.0, 0.62, 0.30) * licht * staerke * sicht * 4.0, 1.0);
-    }`,
-});
-composer.addPass(strahlen);
 composer.addPass(new OutputPass());
-const sp = new THREE.Vector3(), sonnenBlick = new THREE.Vector3(), sonneRichtung = new THREE.Vector3();
-function strahlenAktualisieren() {
-  const s = geteilt.sonne; // vom Licht-Baustein: { richtung: Vector3, strahlen: Zahl }
-  if (!s) { strahlen.uniforms.sicht.value = 0; return; }
-  sonneRichtung.copy(s.richtung).normalize();
-  strahlen.uniforms.staerke.value = s.strahlen;
-  strahlen.uniforms.tTiefe.value = composer.readBuffer.depthTexture;
-  sp.copy(camera.position).addScaledVector(sonneRichtung, 3000).project(camera);
-  strahlen.uniforms.sonnePos.value.set(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5);
-  camera.getWorldDirection(sonnenBlick);
-  const vorn = THREE.MathUtils.smoothstep(sonnenBlick.dot(sonneRichtung), 0.0, 0.35);
-  const rand = Math.max(Math.abs(sp.x), Math.abs(sp.y));
-  strahlen.uniforms.sicht.value = vorn * (1 - THREE.MathUtils.smoothstep(rand, 1.0, 1.8));
+// Bildschärfe live änderbar (Baustein darstellung): Anteil der Bildschirm-Auflösung
+function aufloesungSetzen(f) {
+  if (renderer.xr.isPresenting) return; // in VR bestimmt die Brille die Auflösung
+  const r = Math.min(devicePixelRatio, f);
+  if (Math.abs(renderer.getPixelRatio() - r) < 0.001) return;
+  renderer.setPixelRatio(r); renderer.setSize(innerWidth, innerHeight);
+  composer.setPixelRatio(r); composer.setSize(innerWidth, innerHeight);
 }
 
 // ---- Hilfsmittel für Bausteine ----
@@ -195,7 +166,7 @@ const kamWelt = new THREE.Vector3();
 // =====================================================================================================
 const bausteine = new Map();
 function neuerBaustein(name) {
-  const b = { name, gruppe: new THREE.Group(), kollider: new Set(), timer: new Set(), ausgang: null, ergebnis: {}, weg: false };
+  const b = { name, gruppe: new THREE.Group(), kollider: new Set(), timer: new Set(), passes: new Set(), ausgang: null, ergebnis: {}, weg: false };
   b.gruppe.name = name;
   const w = b.w = {
     THREE, scene, renderer, camera, AUGEN, schild, geteilt, spieler, kamWelt, gruppe: b.gruppe,
@@ -209,6 +180,8 @@ function neuerBaustein(name) {
     teleport(p, y, pt) { spieler.copy(p); tempo.set(0, 0, 0); if (y !== undefined) yaw = y; if (pt !== undefined) pitch = pt; },
     drehen(d) { yaw += d; tempo.applyAxisAngle(new THREE.Vector3(0, 1, 0), d); },
     werte: () => werteJetzt[name] || {},
+    composer, aufloesungSetzen,
+    nachbearbeitung(pass) { composer.insertPass(pass, composer.passes.length - 1); b.passes.add(pass); return pass; },
   };
   return b;
 }
@@ -217,6 +190,7 @@ function bausteinAbbauen(b) {
   try { b.ergebnis.abbauen && b.ergebnis.abbauen(); } catch (e) { console.error(e); }
   for (const id of b.timer) clearTimeout(id);
   for (const k of b.kollider) kollider.delete(k);
+  for (const p of b.passes) { composer.removePass(p); p.dispose && p.dispose(); }
   if (b.ausgang) { const a = b.ausgang; a.gain.setTargetAtTime(0, audio.currentTime, 0.15); setTimeout(() => a.disconnect(), 800); }
   scene.remove(b.gruppe);
   b.gruppe.traverse(o => {
@@ -275,8 +249,10 @@ function werteSchritt(dt) {
 // ---- Nachladen: stand.json listet Kern, Werte und Bausteine mit Prüfsumme; jede Sekunde nachsehen ----
 let stand = null;
 const SPEICHER = "spielstand";
+let neustart = false;
 function spielstandSichern() {
-  sessionStorage.setItem(SPEICHER, JSON.stringify({ spieler: spieler.toArray(), tempo: tempo.toArray(), yaw, pitch, fov: camera.fov, zustaende }));
+  if (neustart) return;
+  sessionStorage.setItem(SPEICHER, JSON.stringify({ spieler: spieler.toArray(), tempo: tempo.toArray(), yaw, pitch, fernglas, zustaende }));
 }
 function spielstandLaden() {
   try { return JSON.parse(sessionStorage.getItem(SPEICHER) || "null"); } catch (e) { return null; }
@@ -314,7 +290,7 @@ async function welstarten() {
   await Promise.all(Object.entries(stand.welt).map(([name, v]) => bausteinLaden(name, v)));
   if (gespeichert) {
     spieler.fromArray(gespeichert.spieler); tempo.fromArray(gespeichert.tempo); yaw = gespeichert.yaw; pitch = gespeichert.pitch;
-    if (gespeichert.fov) { camera.fov = gespeichert.fov; camera.updateProjectionMatrix(); }
+    fernglas = !!gespeichert.fernglas;
   } else {
     const s = werteJetzt.start || {};
     spieler.fromArray(s.position || [0, 0, 10]); spieler.y += AUGEN;
@@ -380,19 +356,21 @@ function schritt() {
   rig.updateMatrixWorld(true);
   camera.getWorldPosition(kamWelt);
   werteSchritt(dt);
+  const fov = fernglas ? 12 : (geteilt.blickwinkel || 75);
+  if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
   for (const bs of bausteine.values()) if (bs.ergebnis.update) try { bs.ergebnis.update(dt, t); } catch (e) { console.error(e); }
   blende.material.opacity += (blendeZiel - blende.material.opacity) * Math.min(1, dt * 8);
   blende.visible = blende.material.opacity > 0.01;
   fpsZahl++; const jetzt = performance.now(); if (jetzt - fpsStart > 1000) { fps = fpsZahl * 1000 / (jetzt - fpsStart); fpsZahl = 0; fpsStart = jetzt; }
   hud.textContent = `Position ${spieler.x.toFixed(0)} / ${spieler.z.toFixed(0)} · Höhe ${(spieler.y - AUGEN).toFixed(1)} m · ${fps.toFixed(0)} Bilder/s`;
-  if (vr) renderer.render(scene, camera); // in VR ohne Lichtstrahlen (geht dort nicht und kostet zu viel)
-  else { strahlenAktualisieren(); composer.render(); }
+  if (vr) renderer.render(scene, camera); // in VR ohne Nachbearbeitung (geht dort nicht und kostet zu viel)
+  else composer.render();
 }
 renderer.setAnimationLoop(schritt);
 addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); });
 welstarten().catch(e => { console.error(e); meldung("Welt konnte nicht geladen werden"); blendeZiel = 0; });
 // zum Testen von außen
-window.spiel = { spieler, bausteine, geteilt, get werte() { return werteJetzt; } };
+window.spiel = { spieler, bausteine, geteilt, renderer, composer, camera, get werte() { return werteJetzt; } };
 </script>
 </body>
 </html>
