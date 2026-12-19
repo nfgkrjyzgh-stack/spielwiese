@@ -8,5 +8,6 @@
   "koepfe": { "position": [0, 0, 0], "modellSkala": 6.8, "modellPosition": [-5.5, 0, 6] },
   "portale": { "unten": [-13, 0, 6], "oben": [-14.5, 320, -209] },
   "klang": { "wind": 0.5, "mystik": 0.9 },
-  "fernsteuerung": { "befehl": "zum-portal-oben-1", "zeit": 1797684924677, "ziel": "-14.5,320,-204", "blick": "0,0" }
+  "fernsteuerung": { "befehl": "zum-portal-oben-1", "zeit": 1797684924677, "ziel": "-14.5,320,-204", "blick": "0,0" },
+  "knopf": { "position": [10.35, 320, -209.65] }
 }

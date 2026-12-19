@@ -1,6 +1,6 @@
 {
  "kern": "afbb8df4eb99",
- "szene": "b6cdc30b7915",
+ "szene": "6e6c83c6f935",
  "welt": {
   "boden": "2865848e10bb",
   "controller": "7ba701d400b1",
@@ -9,6 +9,7 @@
   "groessenvergleich": "2d6b16a69c90",
   "hochhaus": "6de79a127538",
   "klang": "ade49757fd0c",
+  "knopf": "8913863d77b0",
   "koepfe": "243b0cf41d21",
   "licht": "8bb9133cccda",
   "portale": "b53a451c47b4"
