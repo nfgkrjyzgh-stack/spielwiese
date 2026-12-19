@@ -5,7 +5,7 @@
   "boden": {},
   "groessenvergleich": { "position": [0, 0, 0], "drehung": 0, "skala": 1 },
   "hochhaus": { "position": [0, 0, 0], "drehung": 0, "skala": 1 },
-  "koepfe": { "position": [0, 0, 0] },
+  "koepfe": { "position": [0, 0, 0], "modellSkala": 6.8, "modellPosition": [-5.5, 0, 6] },
   "portale": { "unten": [-13, 0, 6], "oben": [-14.5, 320, -209] },
   "klang": { "wind": 0.5, "mystik": 0.9 }
 }
