@@ -62,7 +62,7 @@ export default function aufbauen(w) {
     };
   }
   const antenne = new THREE.Mesh(new THREE.CylinderGeometry(.6, 1.5, 62, 8), grau);
-  antenne.position.set(0, 381 + 31, -200); gruppe.add(antenne);
+  antenne.position.set(0, 381 + 31, -200); gruppe.add(antenne); w.kollision(antenne);
   const sE = schild("381 m / 443 m"); sE.scale.set(40, 10, 1); sE.position.set(0, 460, -200); gruppe.add(sE);
   const sE2 = schild("Empire State"); sE2.scale.set(24, 6, 1); sE2.position.set(0, 32, -200 + 57 / 2 + 1); gruppe.add(sE2);
   return {

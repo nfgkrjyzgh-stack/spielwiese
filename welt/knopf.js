@@ -31,7 +31,7 @@ export default function aufbauen(w) {
   function stegAnwenden() { steg.scale.z = Math.max(0.0001, stegStand); steg.visible = stegStand > 0.001; }
   stegAnwenden();
 
-  let gedrueckt = 0, sperre = 0, letzteY = null, sturzStand = null;
+  let gedrueckt = 0, sperre = 0, letzteY = null, sturzStand = null, handNah = false;
 
   // Aufzugplatte am Stegende: stellst du dich eine Sekunde drauf, fährt sie senkrecht hoch bis aufs Dach der Turmkrone
   // (381 m, wo der Sendemast beginnt) und dann waagrecht ans Dach heran. Oben genauso wieder drauf: zurück zum Steg.
@@ -121,7 +121,13 @@ export default function aufbauen(w) {
       if (renderer.xr.isPresenting) {
         kappe.getWorldPosition(oben);
         // Griff-Mitte oder Zeiger-Spitze (vorne am Controller) nahe am Knopf → gedrückt (großzügig: 20 cm)
-        for (const gr of [...griffe, ...zeiger]) if (gr.visible && gr.getWorldPosition(g).distanceTo(oben) < 0.2) ausloesen();
+        // nur beim Heranführen auslösen: Hand muss erst wieder weg (> 30 cm), bevor es erneut geht
+        let nah = false, weit = true;
+        for (const gr of [...griffe, ...zeiger]) if (gr.visible) {
+          const d = gr.getWorldPosition(g).distanceTo(oben); if (d < 0.2) nah = true; if (d < 0.3) weit = false;
+        }
+        if (nah && !handNah) { ausloesen(); handNah = true; }
+        if (weit) handNah = false;
       }
       // Aufzugplatte: nur da, wenn der Steg ganz draußen ist oder sie gerade unterwegs bzw. oben ist
       const unten = P.teil === 0 && P.t === 0;

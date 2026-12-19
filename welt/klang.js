@@ -2,7 +2,7 @@
 // alles im Browser erzeugt, mit der Höhe übergeblendet. Werte (szene.json → klang): wind, mystik (Lautstärken)
 export default function aufbauen(w) {
   const { THREE } = w;
-  let k = null, laut = { wind: 0.5, mystik: 0.9 };
+  let k = null, laut = { wind: 0.5, mystik: 0.9, choral: 0.8 };
   const laufend = [];
   const starte = n => { n.start(); laufend.push(n); return n; };
   w.wennAudio(ctx => {
@@ -85,6 +85,7 @@ export default function aufbauen(w) {
       g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(laut.choral, t0 + 4);
       g.gain.setValueAtTime(laut.choral, t0 + dauer - 6); g.gain.linearRampToValueAtTime(0, t0 + dauer);
       const q = ctx.createBufferSource(); q.buffer = choralPuffer; q.connect(g); q.start(t0); laufend.push(q);
+      q.onended = () => { const i = laufend.indexOf(q); if (i >= 0) laufend.splice(i, 1); g.disconnect(); };
       choralJetzt = { q, g };
     };
     const choralStoppen = () => {   // beim Absturz: in gut 1 s ausblenden

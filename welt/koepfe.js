@@ -118,7 +118,7 @@ export default function aufbauen(w) {
         if (z.nurModell) return;
         z.sparkAn = !z.sparkAn;
         if (!z.sparkAn && !altKopf) altLaden();
-        sSplat.material.map.dispose(); sSplat.material.map = schild(z.sparkAn ? "Splat (Spark)" : "Splat (alt)").material.map;
+        const neu = schild(z.sparkAn ? "Splat (Spark)" : "Splat (alt)"); sSplat.material.map.dispose(); sSplat.material.map = neu.material.map; neu.material.dispose();
         sichtbarkeit();
       },
     },
