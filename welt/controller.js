@@ -22,13 +22,34 @@ export default function aufbauen(w) {
     angehaengt.push(eintrag);
   }
   // Wird der Baustein mitten in einer VR-Sitzung geladen, sind die Controller schon „verbunden“ – das Signal dafür
-  // kam also vor uns. Dann melden wir die Verbindung selbst nach, damit die Modelle trotzdem geladen werden.
-  const sitzung = renderer.xr.getSession();
-  if (sitzung) [...sitzung.inputSources].forEach((quelle, i) => {
-    if (i > 1) return;
-    angehaengt[i].griff.dispatchEvent({ type: "connected", data: quelle });
-    angehaengt[i].zeiger.dispatchEvent({ type: "connected", data: quelle });
-  });
+  // kam also vor uns. Dann melden wir die Verbindung selbst nach. Welcher Controller zu welcher Hand gehört, verrät
+  // nur die Lage: Wir vergleichen die Position jedes Griffs mit der echten Position jedes Controllers.
+  let nachmelden = !!renderer.xr.getSession();
+  const lage = new THREE.Vector3(), echt = new THREE.Vector3();
+  function nachmeldenVersuchen() {
+    const sitzung = renderer.xr.getSession(), frame = renderer.xr.getFrame(), raum = renderer.xr.getReferenceSpace();
+    if (!sitzung) { nachmelden = false; return; }
+    if (!frame || !raum) return;
+    const quellen = [...sitzung.inputSources].filter(q => q.gripSpace);
+    if (!quellen.length) return;
+    const vergeben = new Set();
+    for (const e of angehaengt) {
+      if (!e.griff.visible) continue;
+      lage.setFromMatrixPosition(e.griff.matrix);
+      let beste = null, abstand = Infinity;
+      for (const q of quellen) {
+        if (vergeben.has(q)) continue;
+        const pose = frame.getPose(q.gripSpace, raum); if (!pose) continue;
+        const d = echt.set(pose.transform.position.x, pose.transform.position.y, pose.transform.position.z).distanceTo(lage);
+        if (d < abstand) { abstand = d; beste = q; }
+      }
+      if (!beste) continue;
+      vergeben.add(beste);
+      e.griff.dispatchEvent({ type: "connected", data: beste });
+      e.zeiger.dispatchEvent({ type: "connected", data: beste });
+    }
+    if (vergeben.size) nachmelden = false;
+  }
   // Positionsanzeige am linken Controller (wie eine Armbanduhr): x / z und Höhe, zum Vorlesen
   const anzeigeBild = document.createElement("canvas"); anzeigeBild.width = 512; anzeigeBild.height = 160;
   const anzeigeTextur = new THREE.CanvasTexture(anzeigeBild); anzeigeTextur.colorSpace = THREE.SRGBColorSpace;
@@ -46,6 +67,7 @@ export default function aufbauen(w) {
   const finder = new THREE.Raycaster(), ursprung = new THREE.Vector3(), richtung = new THREE.Vector3(), q = new THREE.Quaternion();
   return {
     update(dt) {
+      if (nachmelden) nachmeldenVersuchen();
       const links = angehaengt.find(e => e.hand === "left");
       if (links && anzeigeAn !== links) { if (anzeigeAn) anzeigeAn.griff.remove(anzeige); links.griff.add(anzeige); anzeigeAn = links; }
       if ((anzeigeZeit += dt) > 0.3) {
