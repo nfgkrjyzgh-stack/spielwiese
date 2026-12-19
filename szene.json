@@ -88,6 +88,7 @@
   "physik": {
     "schwerkraft": 9.81,
     "endgeschwindigkeit": 55,
-    "sprung": 3.1
+    "sprung": 3.1,
+    "neustartAb": 10
   }
 }
