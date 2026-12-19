@@ -1,5 +1,6 @@
 // Baustein Controller: In VR siehst du deine echten Quest-Controller als 3D-Modelle, die sich mit deinen Händen bewegen,
-// dazu ein kurzer Zeigestrahl. Die Modelle lädt three.js passend zum Gerät aus der WebXR-Profil-Bibliothek.
+// Taste B (rechter Controller) schaltet einen langen Messstrahl an/aus: Er trifft alles Sichtbare, ein Punkt markiert
+// die Stelle, und die Anzeige am linken Controller zeigt dann deren Position statt deiner eigenen. Die Modelle lädt three.js passend zum Gerät aus der WebXR-Profil-Bibliothek.
 // Sie hängen am „Halter“ der Kamera, damit sie mit dir mitlaufen und sich mitdrehen.
 import { XRControllerModelFactory } from "three/addons/webxr/XRControllerModelFactory.js";
 export default function aufbauen(w) {
@@ -14,6 +15,7 @@ export default function aufbauen(w) {
     const zeiger = renderer.xr.getController(i);          // Zeigerichtung
     const strahl = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -0.6)]),
       new THREE.LineBasicMaterial({ color: 0x9fdcff, transparent: true, opacity: 0.6, fog: false }));
+    strahl.visible = false;
     zeiger.add(strahl); if (zeiger.parent !== halter) halter.add(zeiger);
     const eintrag = { griff, modell, zeiger, strahl, hand: null };
     // welche Hand: kommt mit der Verbindung; der rechte Strahl reicht bis zum Hochhaus
@@ -63,8 +65,23 @@ export default function aufbauen(w) {
     g.fillStyle = "#fff"; g.font = "bold 56px -apple-system, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
     g.fillText(text, 256, 82); anzeigeTextur.needsUpdate = true;
   }
-  // Rechter Strahl: so lang, bis er auf das Hochhaus trifft (sonst 1 km); die Länge wird jedes Bild neu gemessen
+  // Messstrahl (rechts): trifft alles Sichtbare außer Himmel, dir selbst und unsichtbaren Sperren
   const finder = new THREE.Raycaster(), ursprung = new THREE.Vector3(), richtung = new THREE.Vector3(), q = new THREE.Quaternion();
+  const punkt = new THREE.Mesh(new THREE.SphereGeometry(0.06, 16, 8), new THREE.MeshBasicMaterial({ color: 0xff3355, fog: false, depthTest: false }));
+  punkt.renderOrder = 9001; punkt.visible = false; w.scene.add(punkt);
+  w.zustand.messen ??= false;
+  let bVorher = false, ziele = [], zieleZeit = 1, trefferPunkt = null;
+  function sichtbar(o) { for (; o; o = o.parent) if (!o.visible) return false; return true; }
+  function zieleSammeln() {
+    ziele = [];
+    w.scene.traverse(o => {
+      if (!o.isMesh || o === punkt || o === anzeige) return;
+      const m = Array.isArray(o.material) ? o.material[0] : o.material;
+      if (m && m.side === THREE.BackSide) return;                     // Himmelskuppel u. ä.
+      for (let p = o; p; p = p.parent) if (p === halter) return;      // Controller, Blende
+      if (sichtbar(o)) ziele.push(o);
+    });
+  }
   return {
     update(dt) {
       if (nachmelden) nachmeldenVersuchen();
@@ -72,25 +89,36 @@ export default function aufbauen(w) {
       if (links && anzeigeAn !== links) { if (anzeigeAn) anzeigeAn.griff.remove(anzeige); links.griff.add(anzeige); anzeigeAn = links; }
       if ((anzeigeZeit += dt) > 0.3) {
         anzeigeZeit = 0;
-        const s = w.spieler, t = `${s.x.toFixed(0)} / ${s.z.toFixed(0)} · ${(s.y - w.AUGEN).toFixed(0)} m`;
+        const s = w.zustand.messen ? trefferPunkt : w.spieler;
+        const t = !s ? "Ziel: —" : w.zustand.messen ? `Ziel ${s.x.toFixed(0)} / ${s.z.toFixed(0)} · ${s.y.toFixed(0)} m`
+          : `${s.x.toFixed(0)} / ${s.z.toFixed(0)} · ${(s.y - w.AUGEN).toFixed(0)} m`;
         if (t !== anzeigeText) { anzeigeText = t; anzeigeMalen(t); }
       }
-      const hochhaus = w.scene.getObjectByName("hochhaus");
-      for (const e of angehaengt) {
-        if (e.hand !== "right") { e.strahl.scale.z = 1; continue; }
-        let laenge = 1000;
-        if (hochhaus && e.zeiger.visible) {
-          e.zeiger.getWorldPosition(ursprung); e.zeiger.getWorldQuaternion(q);
-          richtung.set(0, 0, -1).applyQuaternion(q);
-          finder.set(ursprung, richtung); finder.far = 1000;
-          const treffer = finder.intersectObject(hochhaus, true).find(t => t.object.isMesh && t.object.visible);
-          if (treffer) laenge = treffer.distance;
-        }
-        e.strahl.scale.z = laenge / 0.6; // Grundlänge der Linie ist 60 cm
+      // Taste B am rechten Controller (xr-standard: Knopf 5) schaltet den Messstrahl
+      const sitzung = renderer.xr.getSession();
+      if (sitzung) for (const qq of sitzung.inputSources) if (qq.handedness === "right" && qq.gamepad) {
+        const b = !!(qq.gamepad.buttons[5] && qq.gamepad.buttons[5].pressed);
+        if (b && !bVorher) { w.zustand.messen = !w.zustand.messen; anzeigeZeit = 1; }
+        bVorher = b;
       }
+      const rechts = angehaengt.find(e => e.hand === "right");
+      trefferPunkt = null;
+      for (const e of angehaengt) e.strahl.visible = false;
+      if (w.zustand.messen && rechts && rechts.zeiger.visible) {
+        if ((zieleZeit += dt) > 0.5) { zieleZeit = 0; zieleSammeln(); }
+        rechts.zeiger.getWorldPosition(ursprung); rechts.zeiger.getWorldQuaternion(q);
+        richtung.set(0, 0, -1).applyQuaternion(q);
+        finder.set(ursprung, richtung); finder.far = 2000;
+        const treffer = finder.intersectObjects(ziele, false)[0];
+        rechts.strahl.visible = true;
+        rechts.strahl.scale.z = (treffer ? treffer.distance : 2000) / 0.6; // Grundlänge der Linie ist 60 cm
+        if (treffer) { trefferPunkt = treffer.point; punkt.position.copy(treffer.point); }
+      }
+      punkt.visible = !!trefferPunkt;
     },
     abbauen() {
       if (anzeigeAn) anzeigeAn.griff.remove(anzeige);
+      w.scene.remove(punkt); punkt.geometry.dispose(); punkt.material.dispose();
       anzeige.geometry.dispose(); anzeige.material.dispose(); anzeigeTextur.dispose();
       for (const { griff, modell, zeiger, strahl, verbunden } of angehaengt) {
         zeiger.removeEventListener("connected", verbunden);
