@@ -11,6 +11,7 @@ export default function aufbauen(w) {
       const y = w.spieler.y;
       if (letztes === null) { letztes = hoch = y; return; }
       const d = y - letztes; letztes = y;
+      if (w.geteilt.getragen) { hoch = y; return; }      // fährt auf einer Plattform mit: kein Sturz
       if (Math.abs(d) > 5) { hoch = y; return; }        // Sprung um Meter in einem Bild = Teleport (Portal, Tasten)
       if (d < -1e-4) return;                              // fällt gerade: höchsten Punkt merken, abwarten
       if (hoch - y > ab) {                                // gelandet nach tiefem Sturz → zurück zum Start

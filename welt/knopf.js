@@ -33,6 +33,26 @@ export default function aufbauen(w) {
   stegAnwenden();
 
   let gedrueckt = 0, sperre = 0, letzteY = null;
+
+  // Aufzugplatte am Stegende: stellst du dich eine Sekunde drauf, fährt sie senkrecht hoch bis aufs Dach der Turmkrone
+  // (381 m, wo der Sendemast beginnt) und dann waagrecht ans Dach heran. Oben genauso wieder drauf: zurück zum Steg.
+  const UNTEN = new THREE.Vector3(10.5, 320, -265.6), OBEN = new THREE.Vector3(0, 381, -206.6), TEMPO = 6;
+  const weg = [UNTEN, new THREE.Vector3(UNTEN.x, OBEN.y, UNTEN.z), OBEN];  // erst hoch, dann rüber
+  const platte = new THREE.Group(); w.scene.add(platte);
+  const plattenBoden = new THREE.Mesh(new THREE.BoxGeometry(3, 0.2, 3).translate(0, -0.1, 0),
+    new THREE.MeshStandardMaterial({ color: 0x7d8388, roughness: .3, metalness: .9 }));
+  plattenBoden.castShadow = true; platte.add(plattenBoden); w.kollision(plattenBoden);
+  const ringMat = new THREE.MeshStandardMaterial({ color: 0xffc400, emissive: 0xffa000, emissiveIntensity: 0.6, roughness: .4 });
+  for (const [x, z, b, d] of [[0, 1.45, 3, 0.1], [0, -1.45, 3, 0.1], [1.45, 0, 0.1, 3], [-1.45, 0, 0.1, 3]]) {
+    const r = new THREE.Mesh(new THREE.BoxGeometry(b, 0.04, d), ringMat); r.position.set(x, 0.02, z); platte.add(r);
+  }
+  z.platte ??= { teil: 0, t: 0, ziel: 0 };   // teil: Abschnitt des Wegs (0 = hoch, 1 = rüber), t: 0…1 darin, ziel: 0 unten / 1 oben
+  const P = z.platte, alt = new THREE.Vector3();
+  let draufZeit = 0, faehrt = false, absteigen = false; // nach einer Fahrt erst absteigen, dann wieder draufsteigen
+  function plattenLage(ziel) {
+    const a = weg[P.teil], b = weg[P.teil + 1]; ziel.lerpVectors(a, b, P.t); return ziel;
+  }
+  plattenLage(platte.position);
   let suchZeit = 1; const umriss = new THREE.Box3(), mitte = new THREE.Vector3(), groesse = new THREE.Vector3(), hinten = new THREE.Vector3();
   function ausloesen() {
     if (sperre > 0) return;
@@ -73,6 +93,7 @@ export default function aufbauen(w) {
       // Sprung um mehr als 100 m nach oben in einem Bild = Ankunft oben (Portal, Taste O): Steg ist dann wieder eingefahren
       if (letzteY !== null && w.spieler.y - letzteY > 100 && z.stegAus) {
         z.stegAus = false; stegStand = 0; stegAnwenden();
+        P.teil = 0; P.t = 0; P.ziel = 0; faehrt = false;          // Platte wieder unten ans Stegende
       }
       letzteY = w.spieler.y;
       // Platz direkt hinter dem Rücken der Büste: Mitte ihres Umrisses, dann ein Stück nach hinten (die Büste schaut
@@ -94,6 +115,30 @@ export default function aufbauen(w) {
         // Griff-Mitte oder Zeiger-Spitze (vorne am Controller) nahe am Knopf → gedrückt (großzügig: 20 cm)
         for (const gr of [...griffe, ...zeiger]) if (gr.visible && gr.getWorldPosition(g).distanceTo(oben) < 0.2) ausloesen();
       }
+      // Aufzugplatte: nur da, wenn der Steg ganz draußen ist oder sie gerade unterwegs bzw. oben ist
+      const unten = P.teil === 0 && P.t === 0;
+      platte.visible = !unten || stegStand >= 1;
+      plattenBoden.position.y = platte.visible ? 0 : -1000;      // unsichtbar = auch nicht begehbar
+      const fuesse = w.spieler.y - w.AUGEN, rel = alt.copy(w.spieler).sub(platte.position);
+      const drauf = platte.visible && Math.abs(rel.x) < 1.6 && Math.abs(rel.z) < 1.6 && Math.abs(fuesse - platte.position.y) < 0.4;
+      if (!faehrt) {
+        if (!drauf) absteigen = false;
+        draufZeit = drauf && !absteigen ? draufZeit + dt : 0;
+        if (draufZeit > 1) { faehrt = true; P.ziel = unten ? 1 : 0; draufZeit = 0; }
+      } else {
+        // fahren: ein Abschnitt nach dem anderen, gleichmäßiges Tempo
+        alt.copy(platte.position);
+        const laenge = weg[P.teil].distanceTo(weg[P.teil + 1]);
+        P.t += (P.ziel ? 1 : -1) * TEMPO * dt / laenge;
+        if (P.ziel && P.t >= 1) { if (P.teil < weg.length - 2) { P.teil++; P.t = 0; } else { P.t = 1; faehrt = false; } }
+        if (!P.ziel && P.t <= 0) { if (P.teil > 0) { P.teil--; P.t = 1; } else { P.t = 0; faehrt = false; } }
+        plattenLage(platte.position);
+        // wer drauf steht, fährt mit (sonst rutscht man seitlich herunter); der Physik-Baustein wertet das nicht als Sturz
+        if (drauf) { w.spieler.add(alt.subVectors(platte.position, alt)); if (alt.y < 0) w.spieler.y = platte.position.y + w.AUGEN; }
+        w.geteilt.getragen = drauf;
+        if (!faehrt) { w.geteilt.getragen = false; absteigen = drauf; }
+      }
+      ringMat.emissiveIntensity = faehrt ? 1.2 + 0.4 * Math.sin(performance.now() / 120) : 0.4 + Math.min(1, draufZeit) * 0.8;
       gedrueckt = Math.max(0, gedrueckt - dt);
       kappe.position.y = H + 0.03 - (gedrueckt > 0 ? 0.025 : 0);
       kappeMat.emissiveIntensity = gedrueckt > 0 ? 1.5 : 0.25 + 0.1 * Math.sin(performance.now() / 300);
@@ -109,6 +154,8 @@ export default function aufbauen(w) {
     },
     abbauen() {
       for (const zz of zeiger) zz.removeEventListener("selectstart", beiAuswahl);
+      w.scene.remove(platte); platte.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+      w.geteilt.getragen = false;
       w.scene.remove(steg); steg.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
     },
   };
