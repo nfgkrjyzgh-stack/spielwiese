@@ -51,16 +51,22 @@ export default function aufbauen(w) {
   const sSplat = schild(z.sparkAn ? "Splat (Spark)" : "Splat (alt)"); sSplat.scale.set(1.2, 0.3, 1); sSplat.position.set(-5.5, 2.3, 6); reihe.add(sSplat);
   const sMesh = schild("3D-Modell"); sMesh.scale.set(1.6, 0.4, 1); sMesh.position.set(-3.5, 2.3, 6); reihe.add(sMesh);
 
-  // 3D-Modell (Photogrammetrie, Apple Object Capture), unbeleuchtet mit angeglichener Fototextur
+  // 3D-Modell (Photogrammetrie, Apple Object Capture), unbeleuchtet mit angeglichener Fototextur.
+  // Modell: 0,76 m breit, 0,90 m hoch, Unterkante bei y = 0. Größe und Lage kommen aus szene.json
+  // (koepfe → modellSkala, modellPosition [x,y,z] in Reihen-Koordinaten); ohne Werte: lebensgroß auf Augenhöhe.
+  let modell = null, modellWerte = { skala: 0.57 * 1.2, position: [-3.5, 1.79 - 0.62 * 0.57 * 1.2, 6] };
+  function modellAnwenden() {
+    if (!modell) return;
+    modell.scale.setScalar(modellWerte.skala); modell.position.fromArray(modellWerte.position);
+  }
   import("three/addons/loaders/OBJLoader.js").then(({ OBJLoader }) => {
     const farbe = new THREE.TextureLoader().load("assets/mesh/Texture_warm.png"); farbe.colorSpace = THREE.SRGBColorSpace;
     new OBJLoader().load("assets/mesh/kopf.obj", obj => {
       if (aus) return;
       obj.traverse(o => { if (o.isMesh) { o.material = new THREE.MeshBasicMaterial({ map: farbe }); o.castShadow = true; } });
-      const SK = 0.57 * 1.2; obj.scale.setScalar(SK);
       obj.rotation.y = THREE.MathUtils.degToRad(-20);
-      obj.position.set(-3.5, 1.79 - 0.62 * SK, 6);
-      obj.userData.modell = true; reihe.add(obj);
+      obj.userData.modell = true; reihe.add(obj); modell = obj; modellAnwenden();
+      w.kollision(obj); // man läuft nicht durch die Büste hindurch
     }, undefined, e => console.error("3D-Modell konnte nicht geladen werden:", e));
   });
 
@@ -99,9 +105,14 @@ export default function aufbauen(w) {
 
   const kl = new THREE.Vector3();
   return {
+    werte(v) {
+      if (v.modellSkala !== undefined) modellWerte.skala = v.modellSkala;
+      if (v.modellPosition) modellWerte.position = v.modellPosition;
+      modellAnwenden();
+    },
     hilfe: "K: vor die Köpfe · M: Foto/Splat/Schilder ein/aus · R: Splat-Renderer wechseln",
     tasten: {
-      KeyK: () => { ausrichten(false); z.heyGespielt = true; w.teleport(gruppe.localToWorld(new THREE.Vector3(14.5, 320 + w.AUGEN, -199)), 0, 0); },
+      KeyK: () => { ausrichten(false); z.heyGespielt = true; w.teleport(gruppe.localToWorld(new THREE.Vector3(14.5, 320 + w.AUGEN, -190)), 0, 0.15); },
       KeyM: () => { z.nurModell = !z.nurModell; if (!z.nurModell && !z.sparkAn && !altKopf) altLaden(); sichtbarkeit(); },
       KeyR: () => {
         if (z.nurModell) return;
