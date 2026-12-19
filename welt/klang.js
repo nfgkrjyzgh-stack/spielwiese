@@ -87,9 +87,14 @@ export default function aufbauen(w) {
       const q = ctx.createBufferSource(); q.buffer = choralPuffer; q.connect(g); q.start(t0); laufend.push(q);
       choralJetzt = { q, g };
     };
-    k = { ctx, filter, windLaut, mystik, choralStarten };
+    const choralStoppen = () => {   // beim Absturz: in gut 1 s ausblenden
+      if (!choralJetzt) return;
+      const t0 = ctx.currentTime, alt = choralJetzt; choralJetzt = null;
+      alt.g.gain.cancelScheduledValues(t0); alt.g.gain.setTargetAtTime(0, t0, 0.4); alt.q.stop(t0 + 3);
+    };
+    k = { ctx, filter, windLaut, mystik, choralStarten, choralStoppen };
   });
-  let fahrtenStand = null;
+  let fahrtenStand = null, vorherY = null;
   return {
     hilfe: "Musik oben: „Gregorian Chant“ von Kevin MacLeod, CC BY 3.0",
     werte(v) { laut = { wind: v.wind ?? 0.5, mystik: v.mystik ?? 0.9, choral: v.choral ?? 0.8 }; },
@@ -102,6 +107,9 @@ export default function aufbauen(w) {
       const fahrten = w.geteilt.aufzugFahrten || 0;
       if (fahrtenStand === null) fahrtenStand = fahrten;
       if (fahrten !== fahrtenStand) { fahrtenStand = fahrten; k.choralStarten(); }
+      // Absturz: schneller als 12 m/s nach unten (ohne Aufzug, ohne Teleport) → Choral hört auf
+      const y = w.spieler.y, dy = vorherY === null ? 0 : y - vorherY; vorherY = y;
+      if (dt > 0 && Math.abs(dy) < 5 && dy / dt < -12 && !w.geteilt.getragen) k.choralStoppen();
       k.filter.frequency.setTargetAtTime(250 + 500 * boe * (0.4 + oben), k.ctx.currentTime, 0.3);
     },
     abbauen() { for (const n of laufend) try { n.stop(k ? k.ctx.currentTime + 1 : 0); } catch (e) {} },
