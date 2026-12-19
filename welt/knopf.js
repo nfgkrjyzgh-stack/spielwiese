@@ -32,7 +32,7 @@ export default function aufbauen(w) {
   function stegAnwenden() { steg.scale.z = Math.max(0.0001, stegStand); steg.visible = stegStand > 0.001; }
   stegAnwenden();
 
-  let gedrueckt = 0, sperre = 0;
+  let gedrueckt = 0, sperre = 0, letzteY = null;
   let suchZeit = 1; const umriss = new THREE.Box3(), mitte = new THREE.Vector3(), groesse = new THREE.Vector3(), hinten = new THREE.Vector3();
   function ausloesen() {
     if (sperre > 0) return;
@@ -70,6 +70,11 @@ export default function aufbauen(w) {
     hilfe: "E: Knopf drücken (in der Nähe)",
     tasten: { KeyE: () => { kappe.getWorldPosition(oben); if (oben.distanceTo(w.spieler) < 2.5) ausloesen(); } },
     update(dt) {
+      // Sprung um mehr als 100 m nach oben in einem Bild = Ankunft oben (Portal, Taste O): Steg ist dann wieder eingefahren
+      if (letzteY !== null && w.spieler.y - letzteY > 100 && z.stegAus) {
+        z.stegAus = false; stegStand = 0; stegAnwenden();
+      }
+      letzteY = w.spieler.y;
       // Platz direkt hinter dem Rücken der Büste: Mitte ihres Umrisses, dann ein Stück nach hinten (die Büste schaut
       // entlang +z ihrer Reihe; dreht sich die Reihe um, geht der Knopf mit). Ohne Büste: alte Ecke an der Turmkrone.
       if ((suchZeit += dt) > 0.25) {
