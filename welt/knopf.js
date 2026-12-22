@@ -136,6 +136,8 @@ export default function aufbauen(w) {
       const fuesse = w.spieler.y - w.AUGEN, rel = alt.copy(w.spieler).sub(platte.position);
       const drauf = platte.visible && Math.abs(rel.x) < 1.6 && Math.abs(rel.z) < 1.6 && Math.abs(fuesse - platte.position.y) < 0.4;
       if (!faehrt) {
+        // Platte oben, aber niemand mehr auf Dachhöhe (z. B. runtergefallen oder Seite neu geladen): zurück ans Stegende holen
+        if (!unten && !drauf && w.spieler.y < 370) { faehrt = true; P.ziel = 0; absteigen = false; }
         if (!drauf) absteigen = false;
         draufZeit = drauf && !absteigen ? draufZeit + dt : 0;
         if (draufZeit > 1) {
