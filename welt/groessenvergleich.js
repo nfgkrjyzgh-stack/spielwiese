@@ -18,6 +18,10 @@ export default function aufbauen(w) {
   const turm20 = new THREE.Mesh(new THREE.BoxGeometry(2, 20, 2), new THREE.MeshStandardMaterial({ map: messTextur(20), roughness: .8 }));
   turm20.position.set(9, 10, 4); turm20.castShadow = turm20.receiveShadow = true; gruppe.add(turm20); w.kollision(turm20);
   const s20 = schild("20 m"); s20.position.set(9, 20.7, 4); gruppe.add(s20);
+  // 30-m-Block direkt rechts neben dem 20-m-Block
+  const turm30 = new THREE.Mesh(new THREE.BoxGeometry(2, 30, 2), new THREE.MeshStandardMaterial({ map: messTextur(30), roughness: .8 }));
+  turm30.position.set(12, 15, 4); turm30.castShadow = turm30.receiveShadow = true; gruppe.add(turm30); w.kollision(turm30);
+  const s30 = schild("30 m"); s30.position.set(12, 30.7, 4); gruppe.add(s30);
   const figur = new THREE.Mesh(new THREE.CapsuleGeometry(0.25, 1.88 - 0.5, 8, 16), new THREE.MeshStandardMaterial({ color: 0x2c3e50 }));
   figur.position.set(3.2, 0.94, 4.5); figur.castShadow = true; gruppe.add(figur);
   const sF = schild("1,88 m"); sF.position.set(3.2, 2.35, 4.5); gruppe.add(sF);
