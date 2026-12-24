@@ -35,7 +35,7 @@ export default function aufbauen(w) {
 
   // Aufzugplatte am Stegende: stellst du dich eine Sekunde drauf, fährt sie senkrecht hoch bis aufs Dach der Turmkrone
   // (381 m, wo der Sendemast beginnt) und dann waagrecht ans Dach heran. Oben genauso wieder drauf: zurück zum Steg.
-  const UNTEN = new THREE.Vector3(10.5, 320, -265.6), OBEN = new THREE.Vector3(0, 381, -206.6), TEMPO = 6;
+  const UNTEN = new THREE.Vector3(10.5, 320, -265.6), OBEN = new THREE.Vector3(0, 381, -206.6), TEMPO = 15; // m/s (vorher 6)
   const weg = [UNTEN, new THREE.Vector3(UNTEN.x, OBEN.y, UNTEN.z), OBEN];  // erst hoch, dann rüber
   const platte = new THREE.Group(); w.scene.add(platte);
   const plattenBoden = new THREE.Mesh(new THREE.BoxGeometry(3, 0.2, 3).translate(0, -0.1, 0),
