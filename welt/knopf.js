@@ -34,9 +34,13 @@ export default function aufbauen(w) {
   let gedrueckt = 0, sperre = 0, letzteY = null, sturzStand = null, handNah = false;
 
   // Aufzugplatte am Stegende: stellst du dich eine Sekunde drauf, fährt sie senkrecht hoch bis aufs Dach der Turmkrone
-  // (381 m, wo der Sendemast beginnt) und dann waagrecht ans Dach heran. Oben genauso wieder drauf: zurück zum Steg.
+  // (381 m, wo der Sendemast beginnt) und dann waagrecht ans Dach heran. Oben wieder drauf: ganz hinunter zum
+  // Eingang des Central Parks. Am Park drauf: wieder hinauf aufs Dach.
   const UNTEN = new THREE.Vector3(10.5, 320, -265.6), OBEN = new THREE.Vector3(0, 381, -206.6), TEMPO = 15; // m/s (vorher 6)
-  const weg = [UNTEN, new THREE.Vector3(UNTEN.x, OBEN.y, UNTEN.z), OBEN];  // erst hoch, dann rüber
+  // Haltestellen: 0 = Parkeingang (Boden), 2 = Stegende (Grundstellung), 4 = Dach der Turmkrone
+  const PARK = new THREE.Vector3(10.5, 0, -292);
+  const weg = [PARK, new THREE.Vector3(UNTEN.x, 0, UNTEN.z), UNTEN, new THREE.Vector3(UNTEN.x, OBEN.y, UNTEN.z), OBEN];
+  const HALT_PARK = 0, HALT_STEG = 2, HALT_DACH = 4;
   const platte = new THREE.Group(); w.scene.add(platte);
   const plattenBoden = new THREE.Mesh(new THREE.BoxGeometry(3, 0.2, 3).translate(0, -0.1, 0),
     new THREE.MeshStandardMaterial({ color: 0x7d8388, roughness: .3, metalness: .9 }));
@@ -45,15 +49,21 @@ export default function aufbauen(w) {
   for (const [x, z, b, d] of [[0, 1.45, 3, 0.1], [0, -1.45, 3, 0.1], [1.45, 0, 0.1, 3], [-1.45, 0, 0.1, 3]]) {
     const r = new THREE.Mesh(new THREE.BoxGeometry(b, 0.04, d), ringMat); r.position.set(x, 0.02, z); platte.add(r);
   }
-  z.platte ??= { teil: 0, t: 0, ziel: 0 };   // teil: Abschnitt des Wegs (0 = hoch, 1 = rüber), t: 0…1 darin, ziel: 0 unten / 1 oben
+  // Zustand: pos = Stelle auf dem Weg (0…4, ganze Zahlen = Wegpunkte), halt = wohin sie gerade fährt
+  if (!z.platte || z.platte.pos === undefined) {
+    const o = z.platte || { teil: 0, t: 0, ziel: 0 };             // alter Zustand (nur Steg ↔ Dach) umrechnen
+    z.platte = { pos: 2 + o.teil + o.t, halt: o.ziel ? HALT_DACH : HALT_STEG };
+  }
   const P = z.platte, alt = new THREE.Vector3();
   let draufZeit = 0, faehrt = false, absteigen = false; // nach einer Fahrt erst absteigen, dann wieder draufsteigen
   function plattenLage(ziel) {
-    const a = weg[P.teil], b = weg[P.teil + 1]; ziel.lerpVectors(a, b, P.t); return ziel;
+    const i = Math.min(Math.floor(P.pos), weg.length - 2); ziel.lerpVectors(weg[i], weg[i + 1], P.pos - i); return ziel;
   }
+  const amHalt = h => Math.abs(P.pos - h) < 1e-6;
+  function heim() { P.pos = HALT_STEG; P.halt = HALT_STEG; faehrt = false; }
   plattenLage(platte.position);
   // Wurde der Baustein mitten in einer Fahrt ausgetauscht, steht die Platte irgendwo in der Luft: dann weiterfahren
-  if (!((P.teil === 0 && P.t === 0) || (P.teil === weg.length - 2 && P.t === 1))) faehrt = true;
+  if (!amHalt(P.halt)) faehrt = true;
   let suchZeit = 1; const umriss = new THREE.Box3(), mitte = new THREE.Vector3(), groesse = new THREE.Vector3(), hinten = new THREE.Vector3();
   function ausloesen() {
     if (sperre > 0) return;
@@ -94,14 +104,14 @@ export default function aufbauen(w) {
       // Sprung um mehr als 100 m nach oben in einem Bild = Ankunft oben (Portal, Taste O): Steg ist dann wieder eingefahren
       if (letzteY !== null && w.spieler.y - letzteY > 100) {
         if (z.stegAus) { z.stegAus = false; stegStand = 0; stegAnwenden(); }
-        P.teil = 0; P.t = 0; P.ziel = 0; faehrt = false;          // Platte wieder unten ans Stegende
+        heim();                                                    // Platte wieder ans Stegende
       }
       // Nach einem Sturz fährt die Platte von selbst zurück zum Steg
       const stuerze = w.geteilt.stuerze || 0;
       if (sturzStand === null) sturzStand = stuerze;
       if (stuerze !== sturzStand) {
         sturzStand = stuerze;
-        if (P.teil !== 0 || P.t !== 0) { P.ziel = 0; faehrt = true; absteigen = false; }
+        if (!amHalt(HALT_STEG)) { P.halt = HALT_STEG; faehrt = true; absteigen = false; }
       }
       letzteY = w.spieler.y;
       // Platz direkt hinter dem Rücken der Büste: Mitte ihres Umrisses, dann ein Stück nach hinten (die Büste schaut
@@ -130,27 +140,28 @@ export default function aufbauen(w) {
         if (weit) handNah = false;
       }
       // Aufzugplatte: nur da, wenn der Steg ganz draußen ist oder sie gerade unterwegs bzw. oben ist
-      const unten = P.teil === 0 && P.t === 0;
+      const unten = amHalt(HALT_STEG);                            // Grundstellung am Stegende
       platte.visible = !unten || stegStand >= 1;
       plattenBoden.position.y = platte.visible ? 0 : -1000;      // unsichtbar = auch nicht begehbar
       const fuesse = w.spieler.y - w.AUGEN, rel = alt.copy(w.spieler).sub(platte.position);
       const drauf = platte.visible && Math.abs(rel.x) < 1.6 && Math.abs(rel.z) < 1.6 && Math.abs(fuesse - platte.position.y) < 0.4;
       if (!faehrt) {
         // Platte oben, aber niemand mehr auf Dachhöhe (z. B. runtergefallen oder Seite neu geladen): zurück ans Stegende holen
-        if (!unten && !drauf && w.spieler.y < 370) { faehrt = true; P.ziel = 0; absteigen = false; }
+        if (amHalt(HALT_DACH) && !drauf && w.spieler.y < 370) { faehrt = true; P.halt = HALT_STEG; absteigen = false; }
         if (!drauf) absteigen = false;
         draufZeit = drauf && !absteigen ? draufZeit + dt : 0;
         if (draufZeit > 1) {
-          faehrt = true; P.ziel = unten ? 1 : 0; draufZeit = 0;
-          if (unten) w.geteilt.aufzugFahrten = (w.geteilt.aufzugFahrten || 0) + 1; // Klang startet den Mönchsgesang
+          // vom Steg und vom Park geht es aufs Dach, vom Dach ganz hinunter zum Parkeingang
+          P.halt = amHalt(HALT_DACH) ? HALT_PARK : HALT_DACH; faehrt = true; draufZeit = 0;
+          if (P.halt === HALT_DACH) w.geteilt.aufzugFahrten = (w.geteilt.aufzugFahrten || 0) + 1; // Mönchsgesang
         }
       } else {
         // fahren: ein Abschnitt nach dem anderen, gleichmäßiges Tempo
         alt.copy(platte.position);
-        const laenge = weg[P.teil].distanceTo(weg[P.teil + 1]);
-        P.t += (P.ziel ? 1 : -1) * TEMPO * dt / laenge;
-        if (P.ziel && P.t >= 1) { if (P.teil < weg.length - 2) { P.teil++; P.t = 0; } else { P.t = 1; faehrt = false; } }
-        if (!P.ziel && P.t <= 0) { if (P.teil > 0) { P.teil--; P.t = 1; } else { P.t = 0; faehrt = false; } }
+        const rauf = P.halt > P.pos, i = rauf ? Math.floor(P.pos + 1e-9) : Math.ceil(P.pos - 1e-9) - 1;
+        const laenge = weg[i].distanceTo(weg[i + 1]);
+        P.pos += (rauf ? 1 : -1) * Math.min(TEMPO * dt / laenge, rauf ? i + 1 - P.pos : P.pos - i);
+        if (amHalt(P.halt) || (rauf ? P.pos > P.halt : P.pos < P.halt)) { P.pos = P.halt; faehrt = false; }
         plattenLage(platte.position);
         // wer drauf steht, fährt mit (sonst rutscht man seitlich herunter); der Physik-Baustein wertet das nicht als Sturz
         if (drauf) { w.spieler.add(alt.subVectors(platte.position, alt)); if (alt.y < 0) w.spieler.y = platte.position.y + w.AUGEN; }
