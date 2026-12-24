@@ -2,6 +2,7 @@
  "kern": "985fd00658fe",
  "szene": "fe09148efd7c",
  "welt": {
+  "auto": "71e711ce7a50",
   "boden": "2865848e10bb",
   "controller": "44955020fe41",
   "darstellung": "27d73d83339f",
